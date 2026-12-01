@@ -1,0 +1,353 @@
+﻿# 隐私屏全局测试套件（进程内驱动 + 端到端演示）
+# 运行：powershell.exe -NoProfile -ExecutionPolicy Bypass -File test-suite.ps1
+# 只读校验真实 settings.conf 不被改动；所有临时文件都在 %TEMP%，跑完清理。
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$scriptPath = Join-Path $root 'privacy-screen.ps1'
+$rootCfg = Join-Path $root 'settings.conf'
+$rootCfgBytes = if (Test-Path $rootCfg) { [System.IO.File]::ReadAllBytes($rootCfg) } else { $null }
+
+$results = New-Object System.Collections.Generic.List[string]
+$script:pass = 0
+$script:fail = 0
+function Check([string]$name, $ok, [string]$detail = '') {
+    if ($ok) { $script:pass++; $results.Add("PASS  $name") }
+    else { $script:fail++; $results.Add("FAIL  $name  $detail") }
+    Write-Host ("{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $detail)
+}
+
+Write-Host ("隐私屏测试套件  PS {0}  OS {1}" -f $PSVersionTable.PSVersion, [Environment]::OSVersion.VersionString)
+
+# ---------- 1. 提取内嵌 C# 并编译（附加一个多线程日志压测类，必须与主源码同一次编译） ----------
+$raw = [System.IO.File]::ReadAllText($scriptPath, [System.Text.Encoding]::UTF8)
+$marker = '$src = @'''
+$i = $raw.IndexOf($marker)
+$j = $raw.IndexOf("`n'@", $i + $marker.Length)
+if ($i -lt 0 -or $j -lt 0) { throw '没找到 $src 内嵌 C# 段' }
+$src = $raw.Substring($i + $marker.Length, $j - ($i + $marker.Length)).TrimStart("`r", "`n")
+
+$stressSrc = @"
+
+    public static class LogStress
+    {
+        public static void Run(int threads, int perThread)
+        {
+            var list = new System.Collections.Generic.List<System.Threading.Thread>();
+            for (int t = 0; t < threads; t++)
+            {
+                int id = t;
+                var th = new System.Threading.Thread(delegate()
+                {
+                    for (int n = 0; n < perThread; n++) PrivacyEngine.Log("stress " + id + "-" + n);
+                });
+                th.IsBackground = true;
+                th.Start();
+                list.Add(th);
+            }
+            foreach (var th in list) th.Join(10000);
+        }
+    }
+"@
+
+try {
+    Add-Type -TypeDefinition ($src + $stressSrc) -ReferencedAssemblies @('System.Windows.Forms', 'System.Drawing') -ErrorAction Stop
+    Check 'C# 内嵌代码编译' $true
+} catch {
+    Check 'C# 内嵌代码编译' $false $_.Exception.Message
+    Write-Host $_.Exception.Message
+    exit 1
+}
+
+$bytes = [System.IO.File]::ReadAllBytes($scriptPath)
+Check '源码保留 UTF-8 BOM' ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) ("len={0}" -f $bytes.Length)
+
+# ---------- 2. 热键解析 ----------
+try {
+    $m = 0; $v = 0
+    $ok = [HotkeyParser]::TryParse('Ctrl+Shift+Alt+F12', [ref]$m, [ref]$v)
+    Check '热键默认值解析' ($ok -and $m -eq 7 -and $v -eq 0x7B) "m=$m v=$v"
+    $m = 0; $v = 0
+    $ok = [HotkeyParser]::TryParse('ctrl+alt+r', [ref]$m, [ref]$v)
+    Check '热键小写/字母' ($ok -and $m -eq 3 -and $v -eq 0x52) "m=$m v=$v"
+    $m = 0; $v = 0
+    Check '热键缺少修饰键被拒' (-not [HotkeyParser]::TryParse('F12', [ref]$m, [ref]$v))
+    $m = 0; $v = 0
+    Check '热键未知键名被拒' (-not [HotkeyParser]::TryParse('Ctrl+Nope', [ref]$m, [ref]$v))
+} catch { Check '热键解析' $false $_.Exception.Message }
+
+# ---------- 3. 密码净化（防自锁） ----------
+try {
+    Check '净化：大小写' ([InputBlocker]::SanitizePassword('AbC123') -eq 'abc123') ([InputBlocker]::SanitizePassword('AbC123'))
+    Check '净化：符号' ([InputBlocker]::SanitizePassword('p@ss-99') -eq 'pss99') ([InputBlocker]::SanitizePassword('p@ss-99'))
+    Check '净化：全角字符' ([InputBlocker]::SanitizePassword([string][char]0xFF03) -eq '')
+    Check '净化：空串/null' (([InputBlocker]::SanitizePassword('') -eq '') -and ([InputBlocker]::SanitizePassword($null) -eq ''))
+} catch { Check '密码净化' $false $_.Exception.Message }
+
+# ---------- 4. 设置读写往返（临时目录，不碰真实配置） ----------
+$tmp = Join-Path $env:TEMP ('ps-cfg-' + [guid]::NewGuid().ToString('N'))
+try {
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    [PrivacyEngine]::AppDir = $tmp
+    [PrivacyEngine]::Mode = 'lockstyle'
+    [PrivacyEngine]::Hotkey = 'Ctrl+Alt+F9'
+    [PrivacyEngine]::AntiBurn = $false
+    [PrivacyEngine]::BlockMouse = $true
+    [PrivacyEngine]::BlockTouchpad = $false
+    [PrivacyEngine]::EatClicks = $false
+    [PrivacyEngine]::ScreenOff = $false
+    [PrivacyEngine]::DimBrightness = $true
+    [PrivacyEngine]::RemoteDetect = $false
+    [PrivacyEngine]::RemoteHideOverlay = $false
+    [PrivacyEngine]::SaveSettings()
+    $cfgPath = Join-Path $tmp 'settings.conf'
+    Check '设置写入临时目录' (Test-Path $cfgPath)
+    $cfg = [System.IO.File]::ReadAllText($cfgPath, [System.Text.Encoding]::UTF8)
+    Check '设置内容含 Mode' ($cfg -match 'Mode=lockstyle')
+    [PrivacyEngine]::Mode = 'maintenance'
+    [PrivacyEngine]::Hotkey = ''
+    [PrivacyEngine]::AntiBurn = $true
+    [PrivacyEngine]::BlockTouchpad = $true
+    [PrivacyEngine]::DimBrightness = $false
+    [PrivacyEngine]::RemoteDetect = $true
+    [PrivacyEngine]::RemoteHideOverlay = $true
+    [PrivacyEngine]::LoadSettings()
+    Check '设置往返：Mode' ([PrivacyEngine]::Mode -eq 'lockstyle') ([PrivacyEngine]::Mode)
+    Check '设置往返：Hotkey' ([PrivacyEngine]::Hotkey -eq 'Ctrl+Alt+F9') ([PrivacyEngine]::Hotkey)
+    Check '设置往返：布尔项' ((-not [PrivacyEngine]::AntiBurn) -and [PrivacyEngine]::DimBrightness -and (-not [PrivacyEngine]::RemoteDetect) -and (-not [PrivacyEngine]::RemoteHideOverlay) -and (-not [PrivacyEngine]::BlockTouchpad))
+} catch { Check '设置读写' $false $_.Exception.Message } finally {
+    [PrivacyEngine]::AppDir = $root
+    if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# ---------- 5. 日志并发（加锁回归） ----------
+$tmpLog = Join-Path $env:TEMP ('ps-log-' + [guid]::NewGuid().ToString('N') + '.txt')
+try {
+    $oldLog = [PrivacyEngine]::LogPath
+    [PrivacyEngine]::LogPath = $tmpLog
+    $captured = New-Object System.IO.StringWriter
+    $oldOut = [Console]::Out
+    [Console]::SetOut($captured)
+    try { [LogStress]::Run(4, 50) } finally { [Console]::SetOut($oldOut) }
+    $lines = [System.IO.File]::ReadAllLines($tmpLog, [System.Text.Encoding]::UTF8)
+    Check '4 线程并发写日志 200 行不丢' (@($lines | Where-Object { $_ -like '*stress*' }).Count -eq 200) ("lines={0}" -f @($lines | Where-Object { $_ -like '*stress*' }).Count)
+    [PrivacyEngine]::LogPath = $oldLog
+} catch { Check '日志并发' $false $_.Exception.Message } finally {
+    if (Test-Path $tmpLog) { Remove-Item $tmpLog -Force -ErrorAction SilentlyContinue }
+}
+
+# ---------- 6. 遮罩窗口：锁屏文本 + 每屏资源释放（不 Show，避免闪屏） ----------
+try {
+    $rect = New-Object System.Drawing.Rectangle(0, 0, 320, 200)
+    $f = New-Object OverlayForm -ArgumentList $rect, 'lockstyle', $null, $false, '', $false
+    $mi = [OverlayForm].GetMethod('BuildText', [System.Reflection.BindingFlags]'NonPublic,Instance')
+    $txt = $mi.Invoke($f, $null)
+    $first = ($txt -split "`r`n")[0]
+    Check '锁屏文本是 HH:mm（无秒）' ($first -match '^\d{2}:\d{2}$') ("first=$first")
+    Check '锁屏文本含日期' ($txt -match '年') 
+    $f.Dispose()
+} catch { Check '遮罩文本' $false $_.Exception.Message }
+
+# ---------- 6b. 模式隔离：黑屏/图片不叠文字；维护模式自定义文字生效 ----------
+try {
+    $mi = [OverlayForm].GetMethod('BuildText', [System.Reflection.BindingFlags]'NonPublic,Instance')
+    $r2 = New-Object System.Drawing.Rectangle(0, 0, 320, 200)
+    $fb = New-Object OverlayForm -ArgumentList $r2, 'black', $null, $false, '别看了', $false
+    Check '纯黑屏不显示自定义文字' (($mi.Invoke($fb, $null)) -eq '') ("text=" + $mi.Invoke($fb, $null))
+    Check '纯黑屏背景是纯黑' ($fb.BackColor -eq [System.Drawing.Color]::Black)
+    $fb.Dispose()
+    $fi = New-Object OverlayForm -ArgumentList $r2, 'image', $null, $false, '别看了', $false
+    Check '图片模式不叠自定义文字' (($mi.Invoke($fi, $null)) -eq '')
+    $fi.Dispose()
+    $fm = New-Object OverlayForm -ArgumentList $r2, 'maintenance', $null, $false, 'abc|def', $false
+    Check '维护模式自定义文字生效' (($mi.Invoke($fm, $null)) -eq ("abc" + "`r`n" + "def"))
+    $fm.Dispose()
+    $fm2 = New-Object OverlayForm -ArgumentList $r2, 'maintenance', $null, $false, '', $false
+    Check '维护模式默认含维护进度' (($mi.Invoke($fm2, $null)) -match '维护进度')
+    $fm2.Dispose()
+} catch { Check '模式隔离' $false $_.Exception.Message }
+
+# ---------- 6c. 设置冲突自动收口 ----------
+try {
+    $oldMode = [PrivacyEngine]::Mode; $oldPwd = [PrivacyEngine]::Password
+    $oldBurn = [PrivacyEngine]::AntiBurn; $oldOff = [PrivacyEngine]::ScreenOff
+    $oldRH = [PrivacyEngine]::RemoteHideOverlay; $oldRD = [PrivacyEngine]::RemoteDetect
+    $oldMouse = [PrivacyEngine]::BlockMouse; $oldImg = [PrivacyEngine]::ImagePath
+    [PrivacyEngine]::Mode = 'black'; [PrivacyEngine]::AntiBurn = $true
+    [PrivacyEngine]::NormalizeConflicts()
+    Check '冲突：纯黑屏自动关闭防烧屏' (-not [PrivacyEngine]::AntiBurn)
+    [PrivacyEngine]::Password = ''; [PrivacyEngine]::ScreenOff = $true; [PrivacyEngine]::BlockMouse = $true
+    [PrivacyEngine]::NormalizeConflicts()
+    Check '冲突：无密码自动关闭灭屏' (-not [PrivacyEngine]::ScreenOff)
+    Check '冲突：无密码自动关闭鼠标屏蔽' (-not [PrivacyEngine]::BlockMouse)
+    [PrivacyEngine]::Mode = 'maintenance'; [PrivacyEngine]::RemoteDetect = $false; [PrivacyEngine]::RemoteHideOverlay = $true
+    [PrivacyEngine]::NormalizeConflicts()
+    Check '冲突：远控收遮罩依赖检测' (-not [PrivacyEngine]::RemoteHideOverlay)
+    [PrivacyEngine]::Mode = 'image'; [PrivacyEngine]::ImagePath = ''
+    [PrivacyEngine]::NormalizeConflicts()
+    Check '冲突：图片模式缺图回退纯黑屏' ([PrivacyEngine]::Mode -eq 'black')
+    [PrivacyEngine]::Mode = $oldMode; [PrivacyEngine]::Password = $oldPwd
+    [PrivacyEngine]::AntiBurn = $oldBurn; [PrivacyEngine]::ScreenOff = $oldOff
+    [PrivacyEngine]::RemoteHideOverlay = $oldRH; [PrivacyEngine]::RemoteDetect = $oldRD
+    [PrivacyEngine]::BlockMouse = $oldMouse; [PrivacyEngine]::ImagePath = $oldImg
+} catch { Check '设置冲突收口' $false $_.Exception.Message }
+
+# ---------- 7. 遮罩对象 Dispose 资源泄漏（25 轮，含锁屏壁纸） ----------
+try {
+    Add-Type @"
+    using System;
+    using System.Runtime.InteropServices;
+    public static class GuiRes
+    {
+        [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr hProcess, uint flags);
+    }
+"@ -ErrorAction Stop
+    $ph = (Get-Process -Id $PID).Handle
+    $rectA = New-Object System.Drawing.Rectangle(0, 0, 240, 140)
+    $f = New-Object OverlayForm -ArgumentList $rectA, 'lockstyle', $null, $false, '', $false
+    $f.Show()
+    [System.Windows.Forms.Application]::DoEvents()
+    Start-Sleep -Milliseconds 150
+    $f.Dispose()
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()
+    $g1 = [GuiRes]::GetGuiResources($ph, 0)
+    $u1 = [GuiRes]::GetGuiResources($ph, 1)
+    $mem1 = (Get-Process -Id $PID).PrivateMemorySize64
+    for ($k = 0; $k -lt 25; $k++) {
+        $o = New-Object OverlayForm -ArgumentList $rectA, 'lockstyle', $null, $false, '', $false
+        $o.Dispose()
+    }
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()
+    Start-Sleep -Milliseconds 200
+    $g2 = [GuiRes]::GetGuiResources($ph, 0)
+    $u2 = [GuiRes]::GetGuiResources($ph, 1)
+    $mem2 = (Get-Process -Id $PID).PrivateMemorySize64
+    Check 'GDI 句柄无泄漏（25 轮）' (($g2 - $g1) -le 20) ("delta={0}" -f ($g2 - $g1))
+    Check 'USER 句柄无泄漏（25 轮）' (($u2 - $u1) -le 20) ("delta={0}" -f ($u2 - $u1))
+    Check '私有内存无泄漏（25 轮）' (($mem2 - $mem1) -lt 80MB) ("delta={0:N1}MB" -f (($mem2 - $mem1) / 1MB))
+} catch { Check '资源泄漏' $false $_.Exception.Message }
+
+# ---------- 8. 托盘菜单构建（新布局：状态行 + 单个主操作） ----------
+try {
+    $bm = [PrivacyEngine].GetMethod('BuildMenu', [System.Reflection.BindingFlags]'NonPublic,Static')
+    Check 'BuildMenu 存在' ($null -ne $bm)
+    if ($bm) {
+        $menu = $bm.Invoke($null, @())
+        Check '托盘菜单条目数 >= 10' ($menu.Items.Count -ge 10) ("count={0}" -f $menu.Items.Count)
+        Check '第 1 项是状态行且禁用' ((-not $menu.Items[0].Enabled) -and ($menu.Items[0].Text -match '遮罩')) ("text={0}" -f $menu.Items[0].Text)
+        Check '第 2 项是主操作（开始/停止）' ($menu.Items[1].Text -match '开始遮罩|停止遮罩') ("text={0}" -f $menu.Items[1].Text)
+        $menu.Dispose()
+    }
+} catch { Check '托盘菜单' $false $_.Exception.Message }
+
+# ---------- 8b. 开始遮罩前的密码确认（无密码时直接通过，不弹窗） ----------
+try {
+    $oldPwd = [PrivacyEngine]::Password
+    [PrivacyEngine]::Password = ''
+    Check '无密码时确认开始直接通过' ([PrivacyEngine]::ConfirmPasswordForStart() -eq $true)
+    [PrivacyEngine]::Password = $oldPwd
+} catch { Check '开始遮罩密码确认' $false $_.Exception.Message }
+
+# ---------- 9. 远控判定（本机空闲不应误判） ----------
+try {
+    $why = ''
+    $act = [RemoteSession]::IsActive([ref]$why)
+    Check '远控判定返回布尔' ($act -is [bool])
+    Check '本机空闲不误判为被控' (-not $act) ("why=$why")
+    $scan = [RemoteSession]::Scan()
+    Check '远控扫描有输出' (-not [string]::IsNullOrWhiteSpace($scan))
+} catch { Check '远控判定' $false $_.Exception.Message }
+
+# ---------- 10. 端到端：隔离目录跑 -DemoMs 演示 ----------
+$e2e = Join-Path $env:TEMP ('ps-e2e-' + [guid]::NewGuid().ToString('N'))
+try {
+    New-Item -ItemType Directory -Path $e2e | Out-Null
+    Copy-Item $scriptPath (Join-Path $e2e 'privacy-screen.ps1')
+    $cfgText = @"
+Mode=black
+Hotkey=Ctrl+Shift+Alt+F12
+AntiBurn=0
+BlockMouse=0
+BlockTouchpad=0
+EatClicks=0
+ScreenOff=0
+DimBrightness=0
+RemoteDetect=0
+RemoteHideOverlay=0
+"@
+    [System.IO.File]::WriteAllText((Join-Path $e2e 'settings.conf'), $cfgText, (New-Object System.Text.UTF8Encoding($false)))
+    # 空密码文件：演示期间不装输入钩子，避免影响真实键盘
+    [System.IO.File]::WriteAllBytes((Join-Path $e2e 'password.txt'), [byte[]](0xEF, 0xBB, 0xBF))
+    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $e2e 'privacy-screen.ps1') -DemoMs 2000 2>&1
+    $code = $LASTEXITCODE
+    Check '端到端演示退出码 0' ($code -eq 0) ("exit=$code  out=" + (($out | Select-Object -Last 3) -join ' | '))
+    $logs = @(Get-ChildItem $e2e -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -eq '.log' -or $_.Extension -eq '.txt' })
+    Check '演示产生日志文件' ($logs.Count -ge 1) ("files={0}" -f (($logs | ForEach-Object { $_.Name }) -join ','))
+    if ($logs.Count -ge 1) {
+        $log = (($logs | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8) }) -join "`n")
+        Check '日志含“遮罩已显示”' ($log -match '遮罩已显示')
+        Check '日志含“遮罩已隐藏”' ($log -match '遮罩已隐藏')
+    }
+} catch { Check '端到端演示' $false $_.Exception.Message } finally {
+    if (Test-Path $e2e) { Remove-Item $e2e -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# ---------- 10b. 端到端：启动后默认不遮罩，等待托盘手动开始 ----------
+$e2e2 = Join-Path $env:TEMP ('ps-start-' + [guid]::NewGuid().ToString('N'))
+$appProc = $null
+try {
+    # 已经有一个隐私屏在托盘里跑着时，单实例互斥锁被占，新进程只会打印"已有实例在运行"然后退出，
+    # 启动行为无法验证 —— 这种环境问题记为跳过，不算失败。
+    $others = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -match 'privacy-screen\.ps1' })
+    if ($others.Count -gt 0) {
+        Check '启动后未遮罩（跳过：已有实例在运行）' $true ("pids=" + (($others | ForEach-Object { $_.ProcessId }) -join ','))
+    }
+    else {
+        New-Item -ItemType Directory -Path $e2e2 | Out-Null
+        Copy-Item $scriptPath (Join-Path $e2e2 'privacy-screen.ps1')
+        $cfgStart = @"
+Mode=black
+Hotkey=Ctrl+Shift+Alt+F12
+AntiBurn=0
+BlockMouse=0
+BlockTouchpad=0
+EatClicks=0
+ScreenOff=0
+DimBrightness=0
+RemoteDetect=0
+RemoteHideOverlay=0
+"@
+        [System.IO.File]::WriteAllText((Join-Path $e2e2 'settings.conf'), $cfgStart, (New-Object System.Text.UTF8Encoding($false)))
+        [System.IO.File]::WriteAllBytes((Join-Path $e2e2 'password.txt'), [byte[]](0xEF, 0xBB, 0xBF))
+        $appProc = Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + (Join-Path $e2e2 'privacy-screen.ps1') + '"')) -PassThru -WindowStyle Hidden
+        $logPath2 = Join-Path $e2e2 'privacy-screen.log'
+        $deadline = (Get-Date).AddSeconds(20)
+        while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 300
+            if ((Test-Path $logPath2) -and ([System.IO.File]::ReadAllText($logPath2, [System.Text.Encoding]::UTF8) -match '启动流程完成')) { break }
+        }
+        Start-Sleep -Milliseconds 1500   # 再多等一会儿，确认它不会自己把遮罩盖上
+        $log2 = if (Test-Path $logPath2) { [System.IO.File]::ReadAllText($logPath2, [System.Text.Encoding]::UTF8) } else { '' }
+        Check '启动后未遮罩（无“遮罩已显示”）' (($log2 -match '启动流程完成') -and ($log2 -notmatch '遮罩已显示')) ("log=" + (($log2 -split "`r`n" | Where-Object { $_ -match '启动流程完成|遮罩已显示' }) -join ' / '))
+    }
+} catch { Check '启动默认不遮罩' $false $_.Exception.Message } finally {
+    if ($appProc -and -not $appProc.HasExited) { try { $appProc.Kill(); } catch { } }
+    if (Test-Path $e2e2) { Remove-Item $e2e2 -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# ---------- 11. 真实配置未被测试改动 ----------
+try {
+    $nowBytes = if (Test-Path $rootCfg) { [System.IO.File]::ReadAllBytes($rootCfg) } else { $null }
+    $same = $false
+    if ($null -eq $rootCfgBytes -and $null -eq $nowBytes) { $same = $true }
+    elseif ($null -ne $rootCfgBytes -and $null -ne $nowBytes -and $rootCfgBytes.Length -eq $nowBytes.Length) {
+        $same = $true
+        for ($x = 0; $x -lt $nowBytes.Length; $x++) { if ($rootCfgBytes[$x] -ne $nowBytes[$x]) { $same = $false; break } }
+    }
+    Check '真实 settings.conf 未被改动' $same
+} catch { Check '真实配置校验' $false $_.Exception.Message }
+
+Write-Host ''
+Write-Host ("结果：{0} 通过，{1} 失败" -f $script:pass, $script:fail)
+if ($script:fail -gt 0) { $results | Where-Object { $_ -like 'FAIL*' } | ForEach-Object { Write-Host $_ }; exit 1 }
+exit 0

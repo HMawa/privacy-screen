@@ -1,4 +1,4 @@
-﻿# 隐私屏 Privacy Screen
+# 隐私屏 Privacy Screen
 
 > 离开座位时，用「截图豁免」的全屏遮罩挡住屏幕，AI 的截图调试不受影响，路过的人看不到桌面内容。
 >
@@ -40,7 +40,7 @@
 - **真人鼠标/触控板屏蔽**：键鼠钩子吞掉真人输入，AI 注入式输入放行；触控板支持设备级禁用（连三指手势都能切断）
 - **远程控制联动**：检测到向日葵/AweSun 被控时自动收起遮罩，断开后自动恢复
 - **防烧屏**：文字像素漂移 + 背景亮度微变，OLED/IPS 长时间显示也不留残影
-- **托盘菜单**：所有功能开关、模式切换、密码管理都在托盘右键里运行时操作，设置自动保存
+- **托盘菜单**：启动后默认**不遮罩**；右键 → 『开始遮罩…』→ 输入一遍密码确认 → 查看解锁方式 → 才盖遮罩。状态行/主操作随遮罩状态切换，所有开关自动保存
 
 ### 不解决什么
 
@@ -87,7 +87,7 @@
 
 7. **灭屏后无法看到输入反馈**：`-ScreenOff` 模式下显示器断电，键盘仍能捕获密码但没有任何视觉反馈，输错了也不知道。这是设计使然（静默解锁），但首次使用可能不适应。
 
-8. **远程检测依赖"可见窗口"判据**：如果远程工具被控时不弹可见窗口（或者你用的工具不在默认进程列表里），自动检测不会触发。可用 `-RemoteProcesses` 自定义进程名，或用热键 `Ctrl+Shift+Alt+R` 手动切换。
+8. **远程检测判据是"被控标志窗口"**：默认只认 class 含 `OrayPrivacy` 的窗口（本机自己开向日葵主窗口不算被控，否则会误放下遮罩）。如果远程工具被控时不弹该窗口（或你用的工具不在默认进程列表里），自动检测不会触发：可用 `-RemoteProcesses` 自定义进程名、`-RemoteSessionClasses` 自定义标志窗口类，或用热键 `Ctrl+Shift+Alt+R` 手动切换。
 
 ---
 
@@ -96,7 +96,7 @@
 ### 使用前必做
 
 - **先跑 selfcheck**：`selfcheck.ps1` 用 GDI+DXGI 双路径实测豁免是否生效，确认你的 AI 工具对应的截图路径能正常看到桌面再日常使用
-- **设个密码**：默认密码 `1234`，首次使用建议改掉。托盘 → 密码管理 → 修改密码
+- **设个密码**：默认密码 `1234`，首次使用建议改掉。托盘 → 密码与热键 → 修改密码…（每次开始遮罩前都会让你先输入一遍，确认没忘）
 
 ### 紧急情况
 
@@ -109,8 +109,8 @@
 
 ### 日常使用建议
 
-- **双击 `silent-launch.exe` 启动**（完全无窗口），程序常驻托盘，离开前按热键或托盘菜单开启遮罩
-- OLED 屏幕长时间离开建议用 `-Mode black`（纯黑）+ 防烧屏，减少残影风险
+- **双击 `silent-launch.exe` 启动**（完全无窗口），程序常驻托盘、默认不遮罩；离开前右键托盘『开始遮罩…』→ 确认密码 → 看完解锁提示再确认
+- OLED 屏幕长时间离开建议用 `-Mode black`（纯黑）：黑像素本身不发光，比"显示一张深色图"更护屏；纯黑模式下防烧屏会被自动关闭（漂移会破坏纯黑画面）
 - 担心室友按 Win+L 锁屏中断 AI？可参考 README 末尾的"防误锁屏"章节禁用锁定功能
 - 所有运行时开关状态自动保存到 `settings.conf`，下次启动恢复上次的配置
 - **Num Lock 不会被屏蔽**——数字键盘锁开关始终可用，不影响密码输入
@@ -127,7 +127,7 @@ run.cmd
 powershell -NoProfile -ExecutionPolicy Bypass -File .\privacy-screen.ps1
 ```
 
-启动后遮罩立即盖住所有显示器。**Ctrl+Shift+Alt+F12** 显示/隐藏遮罩；托盘图标（蓝色圆点）双击切换、右键菜单可操作。程序常驻托盘，离开前开一次即可。
+启动后**不会自动遮罩**：程序常驻托盘（蓝色圆点）。右键托盘 → 『开始遮罩…』→ 输入一遍密码确认 → 查看解锁方式（密码 / 热键）→ 确认后遮罩才盖住所有显示器。热键 **Ctrl+Shift+Alt+F12** 与双击托盘图标走同一流程；遮罩中设了密码时热键不会收起，需直接在键盘上输入密码解锁。
 
 ---
 
@@ -135,28 +135,44 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\privacy-screen.ps1
 
 | Item | Description |
 |---|---|
-| 显示遮罩 | Show overlay immediately |
+| ● 遮罩中 · 输入密码解锁 / ○ 未遮罩 · 点击下方开始 | Status line (disabled, always first) — current state at a glance |
+| 停止遮罩… | Shown only while masked: asks for the password first, then hides |
+| 开始遮罩…（先确认密码） | Shown only while unmasked (bold): confirm password → unlock hint → mask |
 | 遮罩模式 → | Submenu: 维护伪装 / 纯黑屏 / 锁屏伪装 (switches live if overlay is shown) |
-| 功能开关 → | All toggles work at runtime: |
+| 屏蔽与显示 → | Runtime toggles: |
 | 　☑ 防烧屏 | Pixel drift + subtle brightness variation |
 | 　☑ 屏蔽鼠标 | Block real mouse input; AI injected input passes through |
 | 　☑ 屏蔽触控板 | Device-level / registry touchpad + gesture disable |
 | 　☐ 吞掉点击 | Overlay eats clicks (off by default — clicks pass through to AI) |
 | 　☐ 灭屏 | Turn off monitor power when overlay is shown |
 | 　☐ 压亮度 | Lower physical brightness when overlay is shown |
-| 　☑ 远程检测 | Detect Sunlogin/AweSun remote control sessions |
-| 　☑ 远控收遮罩 | Hide overlay when remotely controlled (off = only pass through input) |
-| 密码管理 → | Password management: |
-| 　修改密码... | Dialog to set new password, saved to `password.txt`, effective immediately |
+| 远程控制 → | |
+| 　☑ 检测远程控制 | Detect Sunlogin/AweSun remote control sessions |
+| 　☑ 被控时自动收起遮罩 | Hide overlay when remotely controlled (off = only pass through input) |
+| 　立即检测一次 | Run detection now, verdict is written to the log |
+| 密码与热键 → | |
+| 　修改密码… | Dialog to set new password, saved to `password.txt`, effective immediately |
 | 　关闭密码 | Clear password and delete `password.txt` (also disables mouse block & screen-off) |
-| 热键设置 → | Hotkey settings: |
-| 　修改切换热键... | Dialog to change the show/hide hotkey, saved to `settings.conf` |
-| 　当前: xxx | Shows current hotkey |
-| 隐藏遮罩 | Hide overlay (disabled when password is set — type password to unlock) |
+| 　修改切换热键… | Dialog to change the show/hide hotkey, saved to `settings.conf` |
+| 　当前热键：xxx | Shows current hotkey (disabled) |
+| 工具 → | 打开运行日志 / 打开程序目录 |
 | 退出 | Exit program |
 
 > Checkmarks reflect current state. Switching while overlay is shown auto-refreshes it.
 > All settings are persisted to `settings.conf` automatically.
+
+### 遮罩模式与内容 Color Modes & What Gets Shown
+
+每种模式显示什么**严格隔离**，不会串台（以前纯黑屏也会显示自定义文字，已修复）：
+
+| 模式 | 背景 | 文字 | 说明 |
+|---|---|---|---|
+| 维护伪装 `maintenance` | 深色 | 内置维护文字 / 自定义文字 | 默认模式 |
+| 纯黑屏 `black` | 纯黑（#000000） | **无** | 忽略 `-Text` 与 `遮罩文字.txt` |
+| 锁屏伪装 `lockstyle` | 当前壁纸 | 时钟 `HH:mm` + 日期 + 自定义文字 | 模仿真实锁屏，精确到分钟 |
+| 图片 `image` | `-ImagePath` 指定图片 | **无** | 缺图时自动回退为纯黑屏并写日志 |
+
+> 自定义文字（`-Text` 参数或 `遮罩文字.txt`）只对**维护伪装 / 锁屏伪装**生效；纯黑屏与图片模式一律不叠文字。
 
 ### 互斥与联动规则 Constraints & Dependencies
 
@@ -169,6 +185,10 @@ To prevent unrecoverable states or wasted resources, these rules apply automatic
 | 灭屏→压亮度 | Screen-off auto-disables dim-brightness; restored when screen-off is turned off |
 | 屏蔽鼠标需密码 | Can't enable mouse block without a password; clearing password disables it |
 | 远控收遮罩需远程检测 | Can't enable remote-hide without remote-detect; disabling remote-detect auto-disables remote-hide |
+| 黑屏/图片模式→防烧屏 | Black/image modes force anti-burn off (drift would break a pure black / picture screen); the tray item is greyed out |
+| 图片模式需图片 | `-Mode image` without a valid `-ImagePath` falls back to pure black (logged) |
+
+> 所有冲突在**启动、切换模式、开始遮罩前**统一校验（`NormalizeConflicts`），自动关闭冲突项并写日志 `设置冲突：…`；托盘里当前不可用的开关会置灰并带悬停提示。
 
 ---
 
@@ -186,6 +206,16 @@ The self-test compares three phases (baseline / no-exclusion control / with-excl
 - **DXGI** path ≈ OBS, Desktop Duplication-based capture
 - **WGC** (Windows.Graphics.Capture, used by newer capture tools / computer-use agents) should also respect the exclusion per Microsoft docs; not directly tested here — verify with your actual AI tool.
 
+### 全局回归测试 Global Test Suite
+
+改完代码后跑一遍（约 20 秒，中途会显示一次 2 秒的黑色演示遮罩）：
+
+```bat
+powershell -NoProfile -ExecutionPolicy Bypass -File .\test-suite.ps1
+```
+
+覆盖 35 项：C# 编译 / UTF-8 BOM / 热键解析 / 密码净化 / 设置读写往返 / 4 线程日志并发 / 锁屏文本无秒 / 25 轮遮罩对象开关的 GDI+USER 句柄与内存 / 新托盘布局（状态行 + 单个主操作）/ 无密码时的开始确认 / 远控判定不误报 / 端到端 `-DemoMs` 演示（含日志断言）/ **端到端"启动后默认不遮罩"** / 真实 `settings.conf` 未被测试改动。全部 PASS 才算通过，失败项会直接打印原因；测试只使用 `%TEMP%` 临时目录，不会改动你的真实配置。
+
 ---
 
 ## 常用参数 Parameters
@@ -194,7 +224,7 @@ The self-test compares three phases (baseline / no-exclusion control / with-excl
 |---|---|
 | `-Mode maintenance` (default) | Dark overlay + "System maintenance" + fake progress percentage |
 | `-Mode black` | Pure black screen (looks like monitor is off) |
-| `-Mode lockstyle` | Lock screen wallpaper + large clock + "Locked · Do not touch" |
+| `-Mode lockstyle` | Lock screen wallpaper + large clock (`HH:mm`, no seconds — the text is stable within a minute, so nothing redraws every second) + "Locked · Do not touch" |
 | `-Mode image -ImagePath path` | Custom image overlay |
 | `-Text 'line1\|line2'` | Custom overlay text; use `\|` or newlines (or `\n`) for multiple lines; works with any mode. **If `-Text` is not set, reads from `overlay-text.txt` in the same directory** |
 | `-Password 1234` | **Default: 1234**. Type password silently to unlock while overlay is shown (no prompts, nothing typed into your project); pass `-Password ''` to disable password (hotkey toggles directly) |
@@ -209,6 +239,7 @@ The self-test compares three phases (baseline / no-exclusion control / with-excl
 | `-RemoteHideOverlay` (on by default) | **Hide entire overlay** when remotely controlled, auto-restore on disconnect; `:$false` to only pass through input while keeping overlay |
 | `-RemoteEndDelaySec 15` | Debounce seconds for disconnect detection (brief disappearance of detection criteria won't immediately restore overlay) |
 | `-RemoteProcesses names` | Remote tool process names to monitor, default `AweSun,awesun_guard,SunloginClient,SunloginRemote` |
+| `-RemoteSessionClasses classes` | 判定「被控标志窗口」的窗口类名片段（分号分隔），默认 `OrayPrivacy`。你的向日葵版本若用别的类名，先用 `-ScanRemote` 查出可见窗口的 class 再填这里 |
 | `-ScanRemote` | Diagnostic: print remote tool process/window/TCP connections and detection result |
 | `-SetupTouchpadDevice` | One-time setup: create scheduled tasks for touchpad device disable/enable (requires admin, UAC prompt) |
 | `-RemoveTouchpadDevice` | Remove the two scheduled tasks and device record |
@@ -217,7 +248,7 @@ The self-test compares three phases (baseline / no-exclusion control / with-excl
 | `-Replace` | Kill old Privacy Screen instances before starting (use when old instance holds the single-instance lock) |
 | `-AntiBurn` (on by default) | Anti-burn-in: text/image drifts slightly every 20s + subtle background brightness change. `-AntiBurn:$false` to disable |
 | `-HideConsole` | Hide console window (use with `silent-launch.exe` for completely windowless operation) |
-| `-StartHidden` | Start without showing overlay; press hotkey to show |
+| `-StartHidden` | Kept for compatibility only: startup **no longer auto-masks** (tray 『开始遮罩…』does), so this is a logged no-op |
 | `-SelfTest` | Quick GDI self-test (use selfcheck.ps1 for full dual-path test) |
 | `-CompileOnly` | Compile-check only, no windows |
 
@@ -227,7 +258,7 @@ Examples:
 :: Maintenance overlay + password + screen-off (double protection)
 powershell -NoProfile -ExecutionPolicy Bypass -File .\privacy-screen.ps1 -Password 1234 -ScreenOff
 
-:: No password (hotkey toggles overlay directly)
+:: No password (hotkey / tray toggles directly; start still asks no password)
 powershell -NoProfile -ExecutionPolicy Bypass -File .\privacy-screen.ps1 -Password ''
 
 :: Lock screen wallpaper disguise
@@ -306,13 +337,67 @@ It guides you through three phases (idle baseline → connect with phone Sunlogi
 
 ---
 
+## 卡死排障 Hang / Not Responding
+
+2026-10-09 出现过一次被 Windows 判定为"停止响应"：事件查看器 → Windows 日志 → 应用程序 里记录为 **Application Hang**（来源 `powershell.exe`，时间 18:47:42），日志最后停在 18:39:22 的功能开关操作上。已定位并修复四类会卡住 UI / 输入线程的写法：
+
+| 原因 | 现在的做法 |
+|---|---|
+| 在键盘/鼠标钩子回调里做耗时操作（会让**全系统输入**一起卡住，程序也会被判定挂起） | 钩子只登记意图，实际动作延后到消息循环执行（`RunDeferred`） |
+| `Show()/Hide()` 里同步等待触控板设备任务（`WaitForExit` 最多 8 秒 + 20×400ms 轮询） | 全部移到后台线程（`DeviceWorkAsync`）；触控板禁用/启用由计划任务独立执行，程序退出也不影响其完成 |
+| 灭屏用的**广播 `SendMessage`** 一旦遇到无响应窗口，会把 UI 线程永久拖住 | 改为**后台线程**发送、优先只发给桌面 shell 窗口（毫秒级返回），失败才回退带超时的广播；UI 线程绝不等待（2026-11-26 事故后收紧） |
+| 事件处理里未捕获的异常会弹出**模态错误框**，而框在全屏遮罩后面看不见，表现就是卡死 | 统一改为写日志（`未处理异常(UI线程)` / `未处理异常(进程)`） |
+| **启动时在 UI 线程上同步做远程检测**（`RemoteSession.IsActive` 要枚举进程+窗口+TCP 表，实测首次耗时数秒）→ 启动后 4~6 秒界面无响应 | 检测整体移到**后台线程**，结果再切回 UI 线程处理（`PollRemote` + `OnUiThread`），并记录单次耗时 |
+
+另外有一次"**卡死 + 一闪一闪 + 密码不管用**"其实不是阻塞，而是**远程检测误判**：旧判据是"远程工具出现任意可见窗口"，于是你本机自己打开向日葵窗口就被当成"正在被远控" → 遮罩被自动收起、你盖上又被收起、反复切换看起来像闪烁，密码也"像没生效"。判据已收紧为只认被控标志窗口（见「远程控制联动」一节）。
+
+还有一次"**锁屏伪装模式下整屏每秒闪一下**"（2026-11-26 真实用户反馈）是**渲染**问题，不是卡死：旧实现钟表显示 `HH:mm:ss`，文字放在 `Dock=Fill` 的全屏透明 `Label` 里，而 Label 挂在用拉伸壁纸做背景、**没有双缓冲**的 `Panel` 上 —— 每跳一秒就要把整屏壁纸重绘一遍，肉眼看就是整屏一闪。现在两处都改了：
+
+- 时钟只显示 `HH:mm`（与真实 Windows 锁屏一致）；同一分钟内文字不变就**完全不重绘**，秒不会触发任何刷新
+- 遮罩不再使用任何子控件，改为窗口自己**双缓冲自绘**（壁纸 + 文字一次画完，没有中间状态外露）；文字刷新只让文字所在的横条区域失效，壁纸不会整屏重画（实测 1280×720 下重绘区域 240px 高，约 1/3 屏）
+
+2026-11-26 还做了一次**整体逻辑审查**（配合 `test-suite.ps1` 全局回归），修掉一批"平时不报错、久用才暴露"的问题：
+
+| 问题 | 修复 |
+|---|---|
+| 日志无锁，后台线程与 UI 线程同时写会偶发"文件被占用"丢行 | 加锁 + 失败重试一次 |
+| 每次收起/显示遮罩都漏掉整屏壁纸、字体和两个计时器（4K 屏每轮约 30MB） | `OverlayForm.Dispose` 全部释放（实测 25 轮开关后 GDI/USER 句柄与内存增量为 0） |
+| 密码若含符号或大写字母，遮罩期间永远打不出来（钩子只认数字/小写字母，且没有输入法）= 自锁 | 保存时统一小写并剔除非法字符（托盘改密码会直接拒绝并提示）；`password.txt` 与命令行里的密码同样净化并告警 |
+| 没有密码时键盘也被吞掉 | 无密码不装吞键逻辑，遮罩期间键盘照常可用（此时仍可用热键收起） |
+| 创建遮罩途中失败会留下"看不见但置顶"的窗口 | 失败即清理已建窗口并写日志，不残留 |
+| 托盘菜单重建时旧菜单泄漏、图标 HICON 泄漏、热键原生窗口泄漏、退出时远程定时器/菜单未释放 | 分别延迟释放旧菜单、`Clone` 后 `DestroyIcon`、改 `DestroyHandle`、退出统一清理 |
+| 远控结束前用户手动收起遮罩，之后远程断开又被自动盖回 | 用户主动收起会清除"被远控收起"标记；远控进行中热键也不会把遮罩盖回去 |
+
+2026-11-26 晚又踩到一次"**按密码没反应 + 屏幕在开关之间反复横跳**"（真实用户反馈）：
+
+- 日志与看门狗证实 UI 线程连续 **约 2 分 20 秒**完全不响应（事件查看器同时记录了 `AppHangTransient`，来源 `powershell.exe`，时间 21:10:44），期间遮罩已经盖上，但**键盘钩子还没装好** —— 所以按密码毫无反应
+- 根因在 `Show()`：盖遮罩后先同步广播 `SC_MONITORPOWER` 灭屏，再装输入钩子。广播虽然带 3 秒超时，但超时是**按窗口逐个计算**的；这台机器顶层窗口 750+，遇到无响应窗口会累积成分钟级阻塞。阻塞期间不同窗口反复处理电源消息，显示器就表现为**开/关反复横跳**
+- 修复：灭屏/亮屏改为**后台线程串行发送**（UI 线程只登记目标状态并立即返回），优先发给桌面 shell 窗口（实测 4ms 返回），失败才回退广播；钩子安装不再被这件事挡在后面
+- 新增日志便于事后定位这一步："开始遮罩：等待输入确认密码… / 密码确认通过 / 用户已确认，开始显示遮罩"，以及"遮罩窗口创建与显示耗时""输入钩子安装耗时"（≥500ms 才记）
+
+
+现在日志里还会记录 UI 心跳，便于事后定位：
+
+```
+警告：UI 线程已约 N 秒无响应（可能被耗时操作或异常弹窗阻塞）。
+UI 线程已恢复响应。
+```
+
+再遇到卡死，把 `隐私屏日志.txt` 最后几行 + 事件查看器里那条 Application Hang 的时间发我即可。
+
+---
+
 ## 远程控制联动 Remote Control Integration
 
 Use case: you're away from your PC, controlling it via phone with Sunlogin; after disconnect, privacy protection auto-restores.
 
 **Default behavior (`-RemoteHideOverlay`, tested and working)**:
 
-- **Detection criterion**: the remote tool (default `AweSun` / `awesun_guard`, also `SunloginClient`) shows a **visible top-level window** — when idle, it's entirely in the tray with all windows `visible=False`; when being controlled, a prompt bar / main window appears
+- **判据（重要，2026-10-09 修订）**: 只有出现「被控标志窗口」才判定正在被远控 —— 实测标志窗口 class 含 `OrayPrivacy`（真被控时出现的提示/隐私窗口）。
+  **本机自己打开向日葵主窗口不算**：`FlutterMultiWindow`、`FLUTTER_RUNNER_WIN32_WINDOW`、`MbToolTip`、`MiniBlinkTimerWindowClass`、`IME`、`GDI+ Hook Window Class` 等工具自身界面窗口会被忽略。否则会出现"遮罩被自动收起/反复切换、看起来像密码失灵"的误判。
+  （旧版用的是"远程工具出现任意可见窗口"，这就是 10-09 那次闪烁的根因。）
+  Detection criterion: only the marker window counts (class contains `OrayPrivacy` by default); the tool's own UI windows are ignored. Adjust the whitelist with `-RemoteSessionClasses` (semicolon-separated substrings).
+- 检测在**后台线程**执行：`IsActive` 要枚举进程 + 顶层窗口 + TCP 表，实测首次调用可能耗时数秒，放在 UI 线程上会让程序被判「停止响应」
 - **Remote control detected** → **auto-hides entire overlay**, restores mouse/keyboard/touchpad → remote side definitely sees real desktop, operations work normally (doesn't depend on whether Sunlogin respects screenshot exclusion)
 - **Remote control ends** → **auto-restores overlay**, mouse block and touchpad device-level disable both come back
 - **15-second debounce** (`-RemoteEndDelaySec`): brief disappearance of the detection criterion (e.g. prompt bar auto-hides) won't immediately restore, prevents flicker
@@ -382,13 +467,17 @@ Default password: **1234**.
 
 Three ways to change the password (choose one):
 
-1. **Tray menu** (recommended): Right-click tray → Password management → Change password... → enter new password in the dialog. Effective immediately, auto-saved to `password.txt`.
+1. **Tray menu** (recommended): Right-click tray → 密码与热键 → 修改密码… → enter new password in the dialog. Effective immediately, auto-saved to `password.txt`.
 2. **Edit file**: Create/edit **`password.txt`** in the same directory, write the password (digits and letters only), effective on next launch.
 3. **Command line**: `-Password newpassword` parameter (for single-launch use).
 
 Priority: `password.txt` > `-Password` parameter > default `1234`.
 
-Clear password: Right-click tray → Password management → Clear password (deletes `password.txt` and auto-disables mouse block), or `-Password ''`.
+> **开始遮罩前会先要你输入一遍密码**（托盘『开始遮罩…』/ 热键 / 双击托盘都走这一步），确认你还记得它；随后弹出解锁方式说明（输密码在哪都能解锁、热键是什么），点确认才真正盖遮罩。这样不会出现"盖上之后才发现密码忘了"的死局。
+
+> 密码只保留**数字和英文字母（统一小写）**：遮罩期间键盘被钩子吞掉且没有输入法，符号和大写字母根本打不出来，保留它们等于永久锁死。托盘改密码时含非法字符会直接拒绝并提示；`password.txt` / `-Password` 里的非法字符会被剔除并在控制台告警。
+
+Clear password: Right-click tray → 密码与热键 → 关闭密码 (deletes `password.txt` and auto-disables mouse block), or `-Password ''`.
 
 > **Num Lock is not blocked**: the Num Lock toggle works normally during overlay and won't be consumed.
 
@@ -397,20 +486,20 @@ While the overlay is shown, just type your password on the keyboard to unlock �
 - No password box pops up, no asterisks shown, no feedback on wrong input
 - Characters you type (including the password itself) are consumed and won't reach your project behind the overlay; random keystrokes from roommates won't affect your work
 - AI injected keyboard input passes through, debugging works normally
-- With password set: hotkey and tray "Hide overlay" no longer directly hide it (prevents bypass); tray "Show overlay" still works
+- With password set: hotkey no longer hides the overlay, and tray 『停止遮罩…』asks for the password first (prevents bypass); starting the overlay always asks you to type the password once
 - Mouse/touchpad blocking is on by default (see previous section), so "typing password" is the only human unlock method during overlay
 
 ---
 
 ## 开机自启 Auto-Start (optional)
 
-As administrator, create a logon-triggered scheduled task that runs with `-StartHidden`:
+注册登录自启（管理员执行一次）。**启动后本来就默认不遮罩**，所以命令里不再需要 `-StartHidden`（保留也不影响，只会记一条日志）：
 
 ```bat
-schtasks /create /tn PrivacyScreen /tr "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\path\to\privacy-screen.ps1 -StartHidden" /sc onlogon /rl limited
+schtasks /create /tn PrivacyScreen /tr "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\path\to\privacy-screen.ps1" /sc onlogon /rl limited
 ```
 
-Press the hotkey when you leave to show the overlay. To remove: `schtasks /delete /tn PrivacyScreen /f`
+开机后在托盘 → 『开始遮罩…』→ 确认密码 → 看解锁提示 → 开始。删除：`schtasks /delete /tn PrivacyScreen /f`
 
 ---
 
@@ -453,6 +542,7 @@ New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies
 ├── restore-touchpad.cmd    # 触控板卡在禁用时手动恢复 Manual touchpad restore
 ├── setup-touchpad.cmd      # 配置触控板设备级屏蔽 Configure touchpad device-level blocking
 ├── selfcheck.ps1           # GDI+DXGI 截图豁免自检 Screenshot exclusion self-test
+├── test-suite.ps1          # 全局回归测试（35 项）Global regression suite
 ├── diagnose.ps1            # 输入与远程诊断 Input & remote diagnostic
 ├── diagnose.cmd            # 诊断启动器 Diagnostic launcher
 ├── overlay-text.txt        # (可选) 自定义遮罩文字 Custom overlay text
