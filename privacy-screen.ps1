@@ -706,8 +706,26 @@ public static class UiTheme
     public static readonly Color Success = Color.FromArgb(52, 199, 123);
     public static readonly Color InputBg = Color.FromArgb(23, 26, 31);
 
-    public static Font FontRegular(float size) { return MakeFont(size, false); }
-    public static Font FontBold(float size) { return MakeFont(size, true); }
+    // 字体缓存：面板反复开关时复用同一批 Font 对象，避免每个实例都新建字体造成 GDI 对象累积。
+    // 不同字号/字重的数量是有限的，缓存本身也随进程生命周期存在，不会无限增长。
+    private static readonly System.Collections.Generic.Dictionary<string, Font> FontCache =
+        new System.Collections.Generic.Dictionary<string, Font>();
+
+    public static Font FontRegular(float size) { return GetFont(size, false); }
+    public static Font FontBold(float size) { return GetFont(size, true); }
+
+    private static Font GetFont(float size, bool bold)
+    {
+        string key = size.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + (bold ? "b" : "r");
+        lock (FontCache)
+        {
+            Font f;
+            if (FontCache.TryGetValue(key, out f) && f != null) return f;
+            f = MakeFont(size, bold);
+            FontCache[key] = f;
+            return f;
+        }
+    }
 
     private static Font MakeFont(float size, bool bold)
     {
@@ -858,6 +876,7 @@ public class ModernToggle : Control
         Size = new Size(44, 22);
         Cursor = Cursors.Hand;
         TabStop = true;
+        AccessibleRole = AccessibleRole.CheckButton;
     }
 
     protected override void OnClick(EventArgs e)
@@ -934,6 +953,7 @@ public class ModernSegment : Control
         Cursor = Cursors.Hand;
         TabStop = true;
         Height = 32;
+        AccessibleRole = AccessibleRole.RadioButton;
     }
 
     protected override void OnClick(EventArgs e)
@@ -1177,6 +1197,7 @@ public class ControlPanelForm : Form
         s.Text = text;
         s.Value = mode;
         s.Tag = mode;
+        s.AccessibleName = text;
         s.Font = UiTheme.FontRegular(9.5f);
         s.SetBounds(x, y, w, 32);
         s.SelectedChanged += SegmentChanged;
@@ -1198,7 +1219,13 @@ public class ControlPanelForm : Form
         pick.Text = "选择图片…";
         pick.Font = UiTheme.FontRegular(9f);
         pick.SetBounds(18, 72, 104, 26);
-        pick.Click += delegate { ChangeMode("image"); };
+        pick.AccessibleName = "选择图片";
+        pick.Click += delegate
+        {
+            // 每次都弹选择框：选过一次后也能从这里换图（UseImageFile 内部负责切模式/保存/刷新）
+            if (!PrivacyEngine.PickImageFile()) return;
+            RefreshFromEngine();
+        };
         card.Controls.Add(pick);
 
         _imageLabel = MakeLabel(card, "（未选择图片）", 132, 76, 450, 18, UiTheme.FontRegular(8.5f), UiTheme.Muted);
@@ -1213,6 +1240,7 @@ public class ControlPanelForm : Form
         _textInput = new ModernInput(true);
         _textInput.SetBounds(18, 32, 564, 62);
         _textInput.Box.Tag = "CustomText";
+        _textInput.Box.AccessibleName = "自定义文字";
         _textInput.Box.TextChanged += TextChangedHandler;
         card.Controls.Add(_textInput);
 
@@ -1224,6 +1252,7 @@ public class ControlPanelForm : Form
     {
         ModernToggle t = new ModernToggle();
         t.Tag = key;
+        t.AccessibleName = text;
         t.Location = new Point(x, y);
         t.CheckedChanged += OptionChanged;
         card.Controls.Add(t);
@@ -1289,6 +1318,7 @@ public class ControlPanelForm : Form
         _hotkeyInput = new ModernInput(false);
         _hotkeyInput.SetBounds(388, 40, 140, 30);
         _hotkeyInput.Box.Tag = "HotkeyInput";
+        _hotkeyInput.Box.AccessibleName = "切换热键";
         card.Controls.Add(_hotkeyInput);
 
         ModernButton apply = new ModernButton();
@@ -2041,13 +2071,20 @@ public static class PrivacyEngine
         // 进程退出兜底：无论怎么退出，都把触控板恢复回来（只触发不等待，避免退出卡住）
         AppDomain.CurrentDomain.ProcessExit += delegate
         {
+            // 本进程没动过触控板就什么都不做：registry 模式下无条件 Restore 会把用户自己的
+            // 触控板开关和三/四指手势设置重置掉（review 指出的既有问题）。
+            if (!NeedsTouchpadRestore()) return;
             try
             {
                 // 退出阶段只允许"恢复"：排在正在跑的禁用操作之后，避免刚恢复又被禁用做完
                 _exitRequested = true;
                 DeviceWorkAsync(true);
-                if (Touchpad.UseDeviceMode && Touchpad.DeviceModeConfigured()) Touchpad.DeviceEnableFast();
-                else Touchpad.Restore();
+                // 只有确认禁用过才立即触发恢复；仅在途的请求交给 worker 处理，不去碰用户原始设置
+                if (_touchpadDisabled)
+                {
+                    if (Touchpad.UseDeviceMode && Touchpad.DeviceModeConfigured()) Touchpad.DeviceEnableFast();
+                    else Touchpad.Restore();
+                }
                 int spins = 0;
                 while (IsDeviceWorkerBusy() && spins++ < 30) Thread.Sleep(50);   // 最多 1.5s
             }
@@ -2331,7 +2368,8 @@ public static class PrivacyEngine
             try { _inputBlocker.Dispose(); } catch { }
             _inputBlocker = null;
         }
-        if (BlockTouchpad) DeviceWorkAsync(true);
+        // 以"本进程是否动过"为准：关掉屏蔽触控板后 Hide() 也必须把触控板恢复回来
+        if (NeedsTouchpadRestore()) DeviceWorkAsync(true);
         foreach (OverlayForm f in _overlays)
         {
             try { f.Dispose(); } catch { }
@@ -2378,7 +2416,20 @@ public static class PrivacyEngine
     /// <summary>（托盘/热键/双击/控制面板）用户主动开始遮罩：确认密码 → 显示解锁方式 → 盖遮罩。</summary>
     public static void StartWithConfirm()
     {
-        if (ConfirmStartCore(ConfirmPasswordForStart, ShowUnlockHint)) Show();
+        if (ConfirmStartCore(ConfirmPasswordForStart, ShowUnlockHint))
+        {
+            // 控制面板不是 TopMost：开始遮罩时自动收起，避免被全屏遮罩盖住后无法操作
+            CloseSettingsPanel();
+            Show();
+        }
+    }
+
+    private static void CloseSettingsPanel()
+    {
+        if (_panel != null && !_panel.IsDisposed)
+        {
+            try { _panel.Close(); } catch { }
+        }
     }
 
     /// <summary>（托盘）停止遮罩：先输入密码确认，避免旁人点一下就关掉。</summary>
@@ -2525,6 +2576,16 @@ public static class PrivacyEngine
     private static int _deviceWant = -1;      // -1 无请求；0 恢复；1 屏蔽
     private static bool _deviceWorker;
     private static volatile bool _exitRequested;   // 进程退出阶段：设备操作只允许恢复
+    // 触控板"脏状态"：恢复必须以本进程是否真的动过为准，不能只看当前 BlockTouchpad 配置，
+    // 否则关掉"屏蔽触控板"后 Hide() 会跳过恢复，触控板一直死到进程退出。
+    private static volatile bool _touchpadTaken;      // 本进程发起过禁用（含在途）
+    private static volatile bool _touchpadDisabled;   // 禁用确实落地（决定是否调用 Restore）
+
+    /// <summary>Hide/退出时是否需要恢复触控板（本进程确实动过）。</summary>
+    public static bool NeedsTouchpadRestore()
+    {
+        return _touchpadTaken;
+    }
 
     private static bool IsDeviceWorkerBusy()
     {
@@ -2534,6 +2595,7 @@ public static class PrivacyEngine
     /// <summary>触控板设备操作放到后台线程，绝不阻塞 UI/钩子线程。</summary>
     private static void DeviceWorkAsync(bool enable)
     {
+        if (!enable) _touchpadTaken = true;   // 请求禁用即标记：即使在途时 Hide 也能排队恢复
         lock (_deviceLock)
         {
             _deviceWant = enable ? 0 : 1;
@@ -2563,28 +2625,53 @@ public static class PrivacyEngine
         if (_exitRequested) enable = true;   // 正在退出：只允许恢复，别把触控板留在禁用态
         try
         {
-            if (!Touchpad.UseDeviceMode || !Touchpad.DeviceModeConfigured())
-            {
-                if (enable) Touchpad.Restore();
-                else if (Touchpad.Available && Touchpad.Disable()) Log("触控板总开关已关闭（注册表方式，对三指手势可能无效）。");
-                return;
-            }
             if (enable)
             {
-                if (Touchpad.DeviceEnable()) Log("触控板设备已恢复可用。");
-                else Log("触控板设备恢复未确认成功，请运行 恢复触控板.cmd。");
+                // 本进程从没禁用过触控板：绝不调用 Restore，否则会把用户自己的触控板/手势设置重置
+                if (!_touchpadTaken) return;
+                if (_touchpadDisabled)
+                {
+                    if (!Touchpad.UseDeviceMode || !Touchpad.DeviceModeConfigured())
+                    {
+                        Touchpad.Restore();
+                    }
+                    else if (Touchpad.DeviceEnable()) Log("触控板设备已恢复可用。");
+                    else Log("触控板设备恢复未确认成功，请运行 恢复触控板.cmd。");
+                }
+                _touchpadDisabled = false;
+                _touchpadTaken = false;
+                return;
+            }
+
+            bool disabled = false;
+            if (!Touchpad.UseDeviceMode || !Touchpad.DeviceModeConfigured())
+            {
+                if (Touchpad.Available && Touchpad.Disable())
+                {
+                    disabled = true;
+                    Log("触控板总开关已关闭（注册表方式，对三指手势可能无效）。");
+                }
             }
             else
             {
-                if (Touchpad.DeviceDisable()) Log("已禁用触控板设备并确认生效（指针 + 三指/四指手势全部失效），解锁后自动启用。");
+                if (Touchpad.DeviceDisable())
+                {
+                    disabled = true;
+                    Log("已禁用触控板设备并确认生效（指针 + 三指/四指手势全部失效），解锁后自动启用。");
+                }
                 else
                 {
                     string st;
                     Touchpad.DeviceUsable(out st);
                     Log("触控板设备禁用未确认生效（" + st + "），回退到注册表开关。");
-                    if (Touchpad.Disable()) Log("已回退：注册表开关已关闭触控板。");
+                    if (Touchpad.Disable())
+                    {
+                        disabled = true;
+                        Log("已回退：注册表开关已关闭触控板。");
+                    }
                 }
             }
+            if (disabled) _touchpadDisabled = true;
         }
         catch (Exception ex) { Log("触控板设备操作异常：" + ex.Message); }
     }
@@ -3021,7 +3108,27 @@ public static class PrivacyEngine
         return true;
     }
 
-    /// <summary>弹出图片选择框并把结果写入 ImagePath（不切换模式）。</summary>
+    /// <summary>
+    /// 使用指定图片作为遮罩：文件必须存在；成功后切换到图片模式并持久化。
+    /// 已处于图片模式时再次调用就是"换图"，会刷新已显示的遮罩。
+    /// </summary>
+    public static bool UseImageFile(string path)
+    {
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        {
+            Log("无法使用图片：文件不存在（" + path + "）。");
+            return false;
+        }
+        ImagePath = path;
+        if (Mode != "image") return SetMode("image");
+        if (IsShown) { Hide(); Show(); }
+        SaveSettings();
+        UpdateTrayState();
+        Log("遮罩图片已更换：" + ImagePath);
+        return true;
+    }
+
+    /// <summary>弹出图片选择框；选中的图片立即生效（可重复调用换图）。</summary>
     public static bool PickImageFile()
     {
         try
@@ -3030,17 +3137,13 @@ public static class PrivacyEngine
             {
                 dlg.Title = "选择遮罩图片";
                 dlg.Filter = "图片文件|*.png;*.jpg;*.jpeg;*.bmp;*.gif|所有文件|*.*";
-                if (!string.IsNullOrEmpty(ImagePath) && File.Exists(ImagePath)) dlg.FileName = ImagePath;
-                if (dlg.ShowDialog() != DialogResult.OK) return false;
-                ImagePath = dlg.FileName;
-                // 已经在图片模式时换个图：SetMode 会因为模式没变直接返回，这里补上刷新与保存
-                if (Mode == "image")
+                if (!string.IsNullOrEmpty(ImagePath) && File.Exists(ImagePath))
                 {
-                    if (IsShown) { Hide(); Show(); }
-                    SaveSettings();
-                    Log("遮罩图片已更换：" + ImagePath);
+                    try { dlg.InitialDirectory = Path.GetDirectoryName(ImagePath); } catch { }
+                    dlg.FileName = ImagePath;
                 }
-                return true;
+                if (dlg.ShowDialog() != DialogResult.OK) return false;
+                return UseImageFile(dlg.FileName);
             }
         }
         catch (Exception ex)
@@ -3256,22 +3359,44 @@ public static class PrivacyEngine
             Log("热键格式无法识别: " + spec + "，本次仅可用托盘图标操作。");
             return false;
         }
-        try { if (_hotkeyHost != null) { Native.UnregisterHotKey(_hotkeyHost.Handle, 1); _hotkeyHost.DestroyHandle(); _hotkeyHost = null; } } catch { }
-        _hotkeyHost = new HotkeyHost(Toggle);
-        if (Native.RegisterHotKey(_hotkeyHost.Handle, 1, mods, vk))
+        // 先在新 host 上注册成功，再拆旧 host：注册失败时旧热键仍然有效
+        HotkeyHost host = new HotkeyHost(Toggle);
+        if (!Native.RegisterHotKey(host.Handle, 1, mods, vk))
         {
-            Hotkey = spec;
-            Log("热键已注册: " + spec);
-            return true;
+            Log("热键注册失败（可能已被其他程序占用），原热键保持不变。");
+            try { host.DestroyHandle(); } catch { }
+            return false;
         }
-        Log("热键注册失败（可能已被其他程序占用），请使用托盘图标操作。");
-        try { if (_hotkeyHost != null) { _hotkeyHost.DestroyHandle(); _hotkeyHost = null; } } catch { }
-        return false;
+        try
+        {
+            if (_hotkeyHost != null)
+            {
+                Native.UnregisterHotKey(_hotkeyHost.Handle, 1);
+                _hotkeyHost.DestroyHandle();
+            }
+        }
+        catch { }
+        _hotkeyHost = host;
+        Hotkey = spec;
+        Log("热键已注册: " + spec);
+        return true;
     }
 
-    /// <summary>界面/托盘修改热键：解析并注册成功才保存。</summary>
+    /// <summary>界面/托盘修改热键：解析并注册成功才保存；失败时原热键保持可用。</summary>
     public static bool ApplyHotkey(string spec)
     {
+        uint mods, vk;
+        if (!HotkeyParser.TryParse(spec, out mods, out vk)) return false;
+        // 只是换了大小写/写法且组合没变：不能去重新注册（会和自己的旧注册冲突）
+        uint oldMods, oldVk;
+        if (_hotkeyHost != null && HotkeyParser.TryParse(Hotkey, out oldMods, out oldVk) &&
+            mods == oldMods && vk == oldVk)
+        {
+            Hotkey = spec;
+            SaveSettings();
+            UpdateTrayState();
+            return true;
+        }
         if (!SetupHotkey(spec)) return false;
         SaveSettings();
         UpdateTrayState();

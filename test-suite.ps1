@@ -77,6 +77,70 @@ try {
     Check '热键多个主键被拒' (-not [HotkeyParser]::TryParse('Ctrl+F11+F12', [ref]$m, [ref]$v))
 } catch { Check '热键解析' $false $_.Exception.Message }
 
+# ---------- 2b. 热键注册失败时原热键必须仍然有效 ----------
+$hotkeyDummy = $null
+$hotkeyProbe = $null
+$oldHotkey = [PrivacyEngine]::Hotkey
+try {
+    Add-Type -ReferencedAssemblies 'System.Windows.Forms' -TypeDefinition @"
+using System.Windows.Forms;
+public class RawHotkeyHost : NativeWindow
+{
+    public RawHotkeyHost() { CreateHandle(new CreateParams()); }
+    public void Kill() { try { DestroyHandle(); } catch { } }
+}
+"@ -ErrorAction Stop
+    $setup = [PrivacyEngine].GetMethod('SetupHotkey', [System.Reflection.BindingFlags]'NonPublic,Static')
+    $canTest = $false
+    $newSpec = ''
+    if ($setup) {
+        $canTest = [bool]$setup.Invoke($null, @('Ctrl+Alt+F7'))
+        if ($canTest) {
+            # 不同机器的 F8/F9 可能被显卡/系统热键占用，逐个尝试可用的测试组合
+            $candidates = @(
+                @{ Spec = 'Ctrl+Alt+Shift+F6'; Mods = 7; Vk = 0x75 },
+                @{ Spec = 'Ctrl+Alt+Shift+F5'; Mods = 7; Vk = 0x74 },
+                @{ Spec = 'Ctrl+Alt+Shift+F9'; Mods = 7; Vk = 0x78 },
+                @{ Spec = 'Ctrl+Alt+Shift+F4'; Mods = 7; Vk = 0x73 }
+            )
+            foreach ($c in $candidates) {
+                $hotkeyDummy = New-Object RawHotkeyHost
+                if ([Native]::RegisterHotKey($hotkeyDummy.Handle, 1, $c.Mods, $c.Vk)) {
+                    $canTest = $true
+                    $newSpec = $c.Spec
+                    break
+                }
+                try { $hotkeyDummy.Kill() } catch { }
+                $hotkeyDummy = $null
+            }
+        }
+    }
+    if (-not $canTest) {
+        Check '热键失败时原热键保留在配置里（跳过：测试组合被占用）' $true
+        Check '热键失败后旧组合仍被占用（跳过：测试组合被占用）' $true
+    }
+    else {
+        $applied = [PrivacyEngine]::ApplyHotkey($newSpec)
+        Check '热键失败时原热键保留在配置里' ((-not $applied) -and ([PrivacyEngine]::Hotkey -eq 'Ctrl+Alt+F7'))
+        $hotkeyProbe = New-Object RawHotkeyHost
+        $stillOld = [Native]::RegisterHotKey($hotkeyProbe.Handle, 1, 3, 0x76)   # Ctrl+Alt+F7 应仍被自己占用
+        Check '热键失败后旧组合仍被占用' (-not $stillOld)
+    }
+} catch { Check '热键失败回滚' $false $_.Exception.Message } finally {
+    [PrivacyEngine]::Hotkey = $oldHotkey
+    if ($hotkeyDummy) { try { [Native]::UnregisterHotKey($hotkeyDummy.Handle, 1) | Out-Null; $hotkeyDummy.Kill() } catch { } }
+    if ($hotkeyProbe) { try { [Native]::UnregisterHotKey($hotkeyProbe.Handle, 1) | Out-Null; $hotkeyProbe.Kill() } catch { } }
+    $fldHost = [PrivacyEngine].GetField('_hotkeyHost', [System.Reflection.BindingFlags]'NonPublic,Static')
+    if ($fldHost) {
+        $h = $fldHost.GetValue($null)
+        if ($h) {
+            try { [Native]::UnregisterHotKey($h.Handle, 1) | Out-Null } catch { }
+            try { $h.DestroyHandle() } catch { }
+            $fldHost.SetValue($null, $null)
+        }
+    }
+}
+
 # ---------- 3. 密码净化（防自锁） ----------
 try {
     Check '净化：大小写' ([InputBlocker]::SanitizePassword('AbC123') -eq 'abc123') ([InputBlocker]::SanitizePassword('AbC123'))
@@ -129,6 +193,17 @@ try {
     [PrivacyEngine]::LoadSettings()
     Check '设置往返：图片模式' ([PrivacyEngine]::Mode -eq 'image') ([PrivacyEngine]::Mode)
     Check '设置往返：图片路径' ([PrivacyEngine]::ImagePath -eq $imgPath) ([PrivacyEngine]::ImagePath)
+
+    # 面板/托盘的"选择图片"每次都要生效：第二次选图必须替换并保存
+    $img2 = Join-Path $tmp 'wall2.png'
+    [System.IO.File]::WriteAllBytes($img2, [byte[]](0x89, 0x50, 0x4E, 0x47))
+    [PrivacyEngine]::Mode = 'maintenance'
+    [PrivacyEngine]::ImagePath = ''
+    $use1 = [PrivacyEngine]::UseImageFile($imgPath)
+    Check '换图：第一次切到图片模式' ($use1 -and ([PrivacyEngine]::Mode -eq 'image') -and ([PrivacyEngine]::ImagePath -eq $imgPath))
+    $use2 = [PrivacyEngine]::UseImageFile($img2)
+    $cfgImg = [System.IO.File]::ReadAllText($cfgPath, [System.Text.Encoding]::UTF8)
+    Check '换图：第二次替换并保存' ($use2 -and ([PrivacyEngine]::ImagePath -eq $img2) -and $cfgImg.Contains('ImagePath=' + $img2))
 
     # 带空格的图片路径必须原样写入配置
     [PrivacyEngine]::ImagePath = 'C:\pics\my wall 1.png'
@@ -240,6 +315,20 @@ try {
     [PrivacyEngine]::RemoteDetect = $oldRd2
 } catch { Check '冲突避让设置入口' $false $_.Exception.Message }
 
+# ---------- 6e. 触控板恢复判定：以"本进程动过"为准，不能只看当前 BlockTouchpad 配置 ----------
+try {
+    $fldTaken = [PrivacyEngine].GetField('_touchpadTaken', [System.Reflection.BindingFlags]'NonPublic,Static')
+    $oldTaken = $fldTaken.GetValue($null)
+    $oldBt2 = [PrivacyEngine]::BlockTouchpad
+    [PrivacyEngine]::BlockTouchpad = $false
+    $fldTaken.SetValue($null, $false)
+    Check '触控板：没动过时不需要恢复' (-not [PrivacyEngine]::NeedsTouchpadRestore())
+    $fldTaken.SetValue($null, $true)
+    Check '触控板：关掉屏蔽后仍会恢复' ([PrivacyEngine]::NeedsTouchpadRestore())
+    $fldTaken.SetValue($null, $oldTaken)
+    [PrivacyEngine]::BlockTouchpad = $oldBt2
+} catch { Check '触控板恢复判定' $false $_.Exception.Message }
+
 # ---------- 7. 遮罩对象 Dispose 资源泄漏（25 轮，含锁屏壁纸） ----------
 try {
     Add-Type @"
@@ -274,6 +363,29 @@ try {
     Check 'USER 句柄无泄漏（25 轮）' (($u2 - $u1) -le 20) ("delta={0}" -f ($u2 - $u1))
     Check '私有内存无泄漏（25 轮）' (($mem2 - $mem1) -lt 80MB) ("delta={0:N1}MB" -f (($mem2 - $mem1) / 1MB))
 } catch { Check '资源泄漏' $false $_.Exception.Message }
+
+# ---------- 7b. 控制面板反复开关：字体缓存后不应累积 GDI/USER 句柄 ----------
+try {
+    $ph3 = (Get-Process -Id $PID).Handle
+    $warm = New-Object ControlPanelForm
+    $warm.CreateControl()
+    $warm.Dispose()
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()
+    Start-Sleep -Milliseconds 150
+    $pg1 = [GuiRes]::GetGuiResources($ph3, 0)
+    $pu1 = [GuiRes]::GetGuiResources($ph3, 1)
+    for ($k2 = 0; $k2 -lt 15; $k2++) {
+        $p2 = New-Object ControlPanelForm
+        $p2.CreateControl()
+        $p2.Dispose()
+    }
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()
+    Start-Sleep -Milliseconds 200
+    $pg2 = [GuiRes]::GetGuiResources($ph3, 0)
+    $pu2 = [GuiRes]::GetGuiResources($ph3, 1)
+    Check '控制面板 GDI 句柄无泄漏（15 轮）' (($pg2 - $pg1) -le 20) ("delta={0}" -f ($pg2 - $pg1))
+    Check '控制面板 USER 句柄无泄漏（15 轮）' (($pu2 - $pu1) -le 30) ("delta={0}" -f ($pu2 - $pu1))
+} catch { Check '控制面板句柄' $false $_.Exception.Message }
 
 # ---------- 8. 托盘菜单构建（新布局：状态行 + 单个主操作） ----------
 try {
