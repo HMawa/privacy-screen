@@ -2068,28 +2068,8 @@ public static class PrivacyEngine
         try { _uiInvoker = new Control(); IntPtr h = _uiInvoker.Handle; } catch { }   // 供后台线程切回 UI 线程用
         Stopwatch swAll = Stopwatch.StartNew();
         if (startHidden) Log("-StartHidden 已不再需要：启动后一律先不遮罩，由托盘『开始遮罩…』手动开始。");
-        // 进程退出兜底：无论怎么退出，都把触控板恢复回来（只触发不等待，避免退出卡住）
-        AppDomain.CurrentDomain.ProcessExit += delegate
-        {
-            // 本进程没动过触控板就什么都不做：registry 模式下无条件 Restore 会把用户自己的
-            // 触控板开关和三/四指手势设置重置掉（review 指出的既有问题）。
-            if (!NeedsTouchpadRestore()) return;
-            try
-            {
-                // 退出阶段只允许"恢复"：排在正在跑的禁用操作之后，避免刚恢复又被禁用做完
-                _exitRequested = true;
-                DeviceWorkAsync(true);
-                // 只有确认禁用过才立即触发恢复；仅在途的请求交给 worker 处理，不去碰用户原始设置
-                if (_touchpadDisabled)
-                {
-                    if (Touchpad.UseDeviceMode && Touchpad.DeviceModeConfigured()) Touchpad.DeviceEnableFast();
-                    if (!Touchpad.UseDeviceMode || _touchpadRegistryFallback) Touchpad.Restore();
-                }
-                int spins = 0;
-                while (IsDeviceWorkerBusy() && spins++ < 30) Thread.Sleep(50);   // 最多 1.5s
-            }
-            catch { }
-        };
+        // 进程退出兜底：无论怎么退出，都把触控板恢复回来（最多等 1.5 秒，不无限卡住）
+        EnsureProcessExitHandler();
         StepTime("设置托盘图标", delegate { SetupTray(); });
         StepTime("注册热键", delegate { SetupHotkey(Hotkey); });
         StepTime("远程检测初始化", delegate { StartRemoteWatch(); });
@@ -2097,6 +2077,46 @@ public static class PrivacyEngine
         Log("提示：开始遮罩前会要求确认一次密码并显示解锁方式；遮罩后只能靠输入密码解锁。");
         if (openPanel) ShowSettingsPanel();
         Application.Run();
+    }
+
+    private static bool _exitHookRegistered;
+
+    /// <summary>登记进程退出兜底（只登记一次）：正常退出、被关闭、异常退出都要把触控板恢复回来。</summary>
+    private static void EnsureProcessExitHandler()
+    {
+        if (_exitHookRegistered) return;
+        _exitHookRegistered = true;
+        AppDomain.CurrentDomain.ProcessExit += delegate { OnProcessExitRestore(); };
+    }
+
+    /// <summary>进程退出时的触控板恢复：没动过就跳过，动过就排队恢复并最多等 1.5 秒。</summary>
+    private static void OnProcessExitRestore()
+    {
+        try
+        {
+            // 本进程没动过触控板就什么都不做：registry 模式下无条件 Restore 会把用户自己的
+            // 触控板开关和三/四指手势设置重置掉（review 指出的既有问题）。
+            if (!NeedsTouchpadRestore()) return;
+            // 退出阶段只允许"恢复"：排在正在跑的禁用操作之后，避免刚恢复又被禁用做完
+            _exitRequested = true;
+            DeviceWorkAsync(true);
+            // 只有确认禁用过才立即触发恢复；仅在途的请求交给 worker 处理，不去碰用户原始设置
+            if (_touchpadDisabled)
+            {
+                if (Touchpad.UseDeviceMode && Touchpad.DeviceModeConfigured()) Touchpad.DeviceEnableFast();
+                if (!Touchpad.UseDeviceMode || _touchpadRegistryFallback) Touchpad.Restore();
+            }
+            if (!WaitDeviceWorkerIdle(1500)) Log("退出时等待触控板恢复超时（1.5 秒），后台任务可能未完成。");
+        }
+        catch { }
+    }
+
+    /// <summary>等待触控板后台任务处理完当前请求（最多 timeoutMs 毫秒），返回是否已空闲。</summary>
+    public static bool WaitDeviceWorkerIdle(int timeoutMs)
+    {
+        Stopwatch sw = Stopwatch.StartNew();
+        while (IsDeviceWorkerBusy() && sw.ElapsedMilliseconds < timeoutMs) Thread.Sleep(50);
+        return !IsDeviceWorkerBusy();
     }
 
     /// <summary>启动步骤耗时统计：超过 300ms 记进日志，便于定位"启动就卡"。</summary>
@@ -2283,6 +2303,7 @@ public static class PrivacyEngine
     {
         Application.EnableVisualStyles();
         InstallExceptionLogging();
+        EnsureProcessExitHandler();   // 演练模式同样要有退出兜底：否则进程一退，触控板恢复被腰斩
         Show();
         System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
         t.Interval = ms;
@@ -3470,6 +3491,12 @@ public static class PrivacyEngine
         try { if (_remoteTimer != null) { _remoteTimer.Stop(); _remoteTimer.Dispose(); _remoteTimer = null; } } catch { }
         try { if (_panel != null && !_panel.IsDisposed) _panel.Close(); } catch { }
         Hide();
+        // 退出前等触控板恢复落地：Demo/异常退出等路径没有完整的退出兜底流程，
+        // 后台任务不能随进程被腰斩（否则设备会留在禁用态，要等下次启动自愈）。
+        if (NeedsTouchpadRestore() && !WaitDeviceWorkerIdle(2000))
+        {
+            Log("退出前等待触控板恢复超时（2 秒），已交给进程退出兜底处理。");
+        }
         try { if (_hotkeyHost != null) _hotkeyHost.DestroyHandle(); } catch { }
         try { if (_tray != null) { _tray.Visible = false; _tray.Dispose(); } } catch { }
         try { if (_menu != null) { _menu.Dispose(); _menu = null; } } catch { }

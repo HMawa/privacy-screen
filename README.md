@@ -245,7 +245,7 @@ The self-test compares three phases (baseline / no-exclusion control / with-excl
 powershell -NoProfile -ExecutionPolicy Bypass -File .\test-suite.ps1
 ```
 
-覆盖 83 项：C# 编译 / UTF-8 BOM / 热键解析（含多主键拒绝）/ 密码净化 / 设置读写往返（含图片模式与图片路径、非法模式拒绝）/ 4 线程日志并发 / 锁屏文本无秒 / 25 轮遮罩对象开关的 GDI+USER 句柄与内存 / 新托盘布局（状态行 + 单个主操作）/ 无密码时的开始确认 / **开始遮罩二次确认编排（密码步→解锁提示步，任一步取消都不遮罩）** / **单项设置入口的冲突避让（无密码拒绝屏蔽鼠标/灭屏、灭屏拒绝压亮度/防烧屏、黑屏拒绝防烧屏、缺图拒绝图片模式等）** / 控制面板构造与控件完整性 / **控制面板交互（切模式、开关切换、冲突项置灰、自定义文字落盘、联动关闭远控收遮罩、自动写回 settings.conf）** / 远控判定不误报 / 端到端 `-DemoMs` 演示（含日志断言）/ **端到端"启动后默认不遮罩"** / 真实 `settings.conf` 未被测试改动。全部 PASS 才算通过，失败项会直接打印原因；测试只使用 `%TEMP%` 临时目录，不会改动你的真实配置。
+覆盖 88 项：C# 编译 / UTF-8 BOM / 热键解析（含多主键拒绝）/ 密码净化 / 设置读写往返（含图片模式与图片路径、非法模式拒绝）/ 4 线程日志并发 / 锁屏文本无秒 / 25 轮遮罩对象开关的 GDI+USER 句柄与内存 / 新托盘布局（状态行 + 单个主操作）/ 无密码时的开始确认 / **开始遮罩二次确认编排（密码步→解锁提示步，任一步取消都不遮罩）** / **单项设置入口的冲突避让（无密码拒绝屏蔽鼠标/灭屏、灭屏拒绝压亮度/防烧屏、黑屏拒绝防烧屏、缺图拒绝图片模式等）** / 控制面板构造与控件完整性 / **控制面板交互（切模式、开关切换、冲突项置灰、自定义文字落盘、联动关闭远控收遮罩、自动写回 settings.conf）** / 远控判定不误报 / **退出兜底（后台空闲立即返回、退出处理可安全调用、钩子只登记一次）** / 端到端 `-DemoMs` 演示（含日志断言）/ **端到端"启动后默认不遮罩"** / 真实 `settings.conf` 未被测试改动。全部 PASS 才算通过，失败项会直接打印原因；测试只使用 `%TEMP%` 临时目录，不会改动你的真实配置。
 
 ---
 
@@ -440,6 +440,7 @@ UI 线程已恢复响应。
 | **与上游 review #3 对齐** | 保留 `-KeyboardOnly`、触控板串行 worker 的退出竞态加固（退出阶段只允许恢复）、`settings.conf` 写失败托盘气泡、`password.txt` 临时文件+回读校验、`silent-launch.vbs` 参数转义；本分支在此之上增加图形界面与运行时避让 |
 | **关闭"屏蔽触控板"后触控板仍保持禁用**（PR #4 review） | 恢复以"本进程是否真的禁用过"为准（`_touchpadTaken` / `_touchpadDisabled`）：`Hide()`/退出都会恢复，不再依赖当前 `BlockTouchpad` 配置值 |
 | **退出时可能重置用户自己的触控板/手势设置**（PR #4 review） | 从未禁用过就完全不调用 `Touchpad.Restore()`；只有确认落地过禁用才触发恢复或 `DeviceEnableFast` |
+| **`-DemoMs`/异常退出时触控板恢复被进程退出腰斩**（演练时真机实测） | Demo 与 `Start()` 共用 `EnsureProcessExitHandler()` 兜底；`Shutdown()` 先等后台恢复（≤2 秒），进程退出处理再等 1.5 秒；超时只记日志不阻塞 |
 | **面板「选择图片…」只能选一次**（PR #4 review） | 按钮每次都调用 `PickImageFile()`；新增 `UseImageFile()`，已处于图片模式时再次选图会替换并保存 |
 | **改热键失败会连原热键一起失效**（PR #4 review） | 先在新 host 注册成功，再拆旧 host；失败时原组合保持有效，界面提示与实际一致 |
 | **面板反复开关积累 GDI 对象 / 自绘控件无无障碍名称**（PR #4 review） | 字体改为按字号缓存复用（15 轮开关 GDI/USER 句柄零增长）；Toggle/Segment/输入框补 `AccessibleRole`/`AccessibleName`；开始遮罩时自动收起面板 |
@@ -602,7 +603,7 @@ New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies
 ├── restore-touchpad.cmd    # 触控板卡在禁用时手动恢复 Manual touchpad restore
 ├── setup-touchpad.cmd      # 配置触控板设备级屏蔽 Configure touchpad device-level blocking
 ├── selfcheck.ps1           # GDI+DXGI 截图豁免自检 Screenshot exclusion self-test
-├── test-suite.ps1          # 全局回归测试（83 项）Global regression suite
+├── test-suite.ps1          # 全局回归测试（88 项）Global regression suite
 ├── diagnose.ps1            # 输入与远程诊断 Input & remote diagnostic
 ├── diagnose.cmd            # 诊断启动器 Diagnostic launcher
 ├── overlay-text.txt        # (可选) 自定义遮罩文字 Custom overlay text

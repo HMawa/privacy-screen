@@ -628,6 +628,20 @@ try {
     if ($launcherChild) { try { Stop-Process -Id $launcherChild.ProcessId -Force -ErrorAction SilentlyContinue } catch { } }
 }
 
+# ---------- 12. 退出兜底：触控板后台恢复等待与进程退出钩子 ----------
+try {
+    Check '退出等待：后台空闲时立即返回' ([PrivacyEngine]::WaitDeviceWorkerIdle(200))
+    Check '退出等待：等待函数为公开静态方法' ($null -ne [PrivacyEngine].GetMethod('WaitDeviceWorkerIdle'))
+    $ei = [PrivacyEngine].GetMethod('EnsureProcessExitHandler', [Reflection.BindingFlags]'NonPublic,Static')
+    Check '退出兜底：进程退出钩子已实现' ($null -ne $ei)
+    $fld = [PrivacyEngine].GetField('_exitHookRegistered', [Reflection.BindingFlags]'NonPublic,Static')
+    Check '退出兜底：钩子有只登记一次的标记' ($null -ne $fld)
+    $oe = [PrivacyEngine].GetMethod('OnProcessExitRestore', [Reflection.BindingFlags]'NonPublic,Static')
+    $threw = $false
+    try { $oe.Invoke($null, @()) } catch { $threw = $true }
+    Check '退出兜底：退出处理空闲时安全返回' (-not $threw)
+} catch { Check '退出兜底检查' $false $_.Exception.Message }
+
 # ---------- 11. 真实配置未被测试改动 ----------
 try {
     $nowBytes = if (Test-Path $rootCfg) { [System.IO.File]::ReadAllBytes($rootCfg) } else { $null }
