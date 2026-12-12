@@ -13,6 +13,7 @@
 - [已知缺陷 Limitations](#已知缺陷-limitations)
 - [注意事项 Notes](#注意事项-notes)
 - [快速开始 Quick Start](#快速开始-quick-start)
+- [图形界面 Control Panel](#图形界面-control-panel)
 - [更多文档 Full Documentation](#更多文档-full-documentation)
 - [许可与免责 License & Disclaimer](#许可与免责-license--disclaimer)
 
@@ -40,7 +41,7 @@
 - **真人鼠标/触控板屏蔽**：键鼠钩子吞掉真人输入，AI 注入式输入放行；触控板支持设备级禁用（连三指手势都能切断）
 - **远程控制联动**：检测到向日葵/AweSun 被控时自动收起遮罩，断开后自动恢复
 - **防烧屏**：文字像素漂移 + 背景亮度微变，OLED/IPS 长时间显示也不留残影
-- **托盘菜单**：启动后默认**不遮罩**；右键 → 『开始遮罩…』→ 输入一遍密码确认 → 查看解锁方式 → 才盖遮罩。状态行/主操作随遮罩状态切换，所有开关自动保存
+- **托盘菜单 + 图形界面**：启动后默认**不遮罩**；右键 → 『开始遮罩…』→ 输入一遍密码确认 → 查看解锁方式 → 才盖遮罩。状态行/主操作随遮罩状态切换，所有开关自动保存；也可以打开控制面板一次性看到全部设置
 
 ### 不解决什么
 
@@ -129,6 +130,36 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\privacy-screen.ps1
 
 启动后**不会自动遮罩**：程序常驻托盘（蓝色圆点）。右键托盘 → 『开始遮罩…』→ 输入一遍密码确认 → 查看解锁方式（密码 / 热键）→ 确认后遮罩才盖住所有显示器。热键 **Ctrl+Shift+Alt+F12** 与双击托盘图标走同一流程；遮罩中设了密码时热键不会收起，需直接在键盘上输入密码解锁。
 
+想一次看到全部设置：双击 **`open-settings.cmd`**（或在已运行的托盘图标上右键 → 工具 → 打开设置界面…），见下一节。
+
+---
+
+## 图形界面 Control Panel
+
+`privacy-screen.ps1 -Settings`（或双击 `open-settings.cmd`）会打开一个现代化的暗色控制面板，与托盘菜单**共用同一套引擎开关**（改动立即生效、自动保存、同样写日志）：
+
+- **暗色主题 + 卡片式分区**：深色背景、圆角卡片、细分隔线，标题栏也会切换为深色（Win10 2004+）
+- **分段式模式选择**：维护伪装 / 纯黑屏 / 锁屏伪装 / 自定义图片，选中项高亮描边
+- **开关式选项**：8 个运行开关全部是自绘开关（不是系统复选框），点开关或点文字都能切换
+- **主次按钮**：右上角「开始遮罩 / 停止遮罩」为高亮主按钮，其余为低调描边按钮，带悬停反馈
+- **状态一目了然**：遮罩中为绿色圆点，未遮罩为灰色；同时显示模式、解锁方式、远程状态
+
+| 区域 | 内容 |
+|---|---|
+| 顶部 | 遮罩状态、当前模式、解锁方式、远程状态；右侧是「开始遮罩 / 停止遮罩」主按钮 |
+| 遮罩模式 | 维护伪装 / 纯黑屏 / 锁屏伪装 / 自定义图片（图片模式会弹出文件选择框） |
+| 自定义文字 | 多行编辑，停止输入约 0.5 秒后自动应用并写回 `overlay-text.txt`；只对维护伪装/锁屏伪装生效 |
+| 屏蔽与显示 | 屏蔽鼠标、屏蔽触控板、吞掉点击、压亮度、防烧屏、物理灭屏、远程检测、被控时自动收起遮罩 |
+| 密码与热键 | 修改/关闭密码、修改切换热键（注册失败会明确提示，不会假装成功） |
+| 底部 | 打开日志、打开程序目录、刷新状态 |
+
+说明：
+
+- 关闭面板不会退出程序，仍常驻托盘；再次打开会复用同一个窗口
+- 冲突项自动避让并置灰：未设密码时屏蔽鼠标/物理灭屏不可用；纯黑屏/图片/灭屏时防烧屏不可用；灭屏时压亮度不可用；关闭远程检测时「被控时自动收起遮罩」不可用。被规则拒绝的切换会立即把开关拨回真实状态，不会出现"看着是开、实际是关"
+- 启动时想直接打开面板：`silent-launch.exe -Settings`（无窗口）或 `privacy-screen.ps1 -Settings`
+- 如果程序已经在运行，再执行 `-Settings` 会弹窗提示去托盘打开，而不是静默失败
+
 ---
 
 ## 托盘菜单 Tray Menu
@@ -138,8 +169,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\privacy-screen.ps1
 | ● 遮罩中 · 输入密码解锁 / ○ 未遮罩 · 点击下方开始 | Status line (disabled, always first) — current state at a glance |
 | 停止遮罩… | Shown only while masked: asks for the password first, then hides |
 | 开始遮罩…（先确认密码） | Shown only while unmasked (bold): confirm password → unlock hint → mask |
-| 遮罩模式 → | Submenu: 维护伪装 / 纯黑屏 / 锁屏伪装 / 图片伪装…（选择图片） (switches live if overlay is shown; the chosen image is remembered in `settings.conf`) |
-| 　当前图片：xxx | Shown only in image mode (disabled) — which image is being used |
+| 遮罩模式 → | Submenu: 维护伪装 / 纯黑屏 / 锁屏伪装 / 自定义图片… (switches live if overlay is shown; image asks for a file first) |
 | 屏蔽与显示 → | Runtime toggles: |
 | 　☑ 防烧屏 | Pixel drift + subtle brightness variation |
 | 　☑ 屏蔽鼠标 | Block real mouse input; AI injected input passes through |
@@ -156,7 +186,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\privacy-screen.ps1
 | 　关闭密码 | Clear password and delete `password.txt` (also disables mouse block & screen-off) |
 | 　修改切换热键… | Dialog to change the show/hide hotkey, saved to `settings.conf` |
 | 　当前热键：xxx | Shows current hotkey (disabled) |
-| 工具 → | 打开运行日志 / 打开程序目录 |
+| 工具 → | **打开设置界面…**（图形化控制面板） / 打开运行日志 / 打开程序目录 |
 | 退出 | Exit program |
 
 > Checkmarks reflect current state. Switching while overlay is shown auto-refreshes it.
@@ -171,11 +201,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\privacy-screen.ps1
 | 维护伪装 `maintenance` | 深色 | 内置维护文字 / 自定义文字 | 默认模式 |
 | 纯黑屏 `black` | 纯黑（#000000） | **无** | 忽略 `-Text` 与 `遮罩文字.txt` |
 | 锁屏伪装 `lockstyle` | 当前壁纸 | 时钟 `HH:mm` + 日期 + 自定义文字 | 模仿真实锁屏，精确到分钟 |
-| 图片 `image` | `-ImagePath` 指定图片 | **无** | 缺图时自动回退为纯黑屏并写日志 |
+| 图片 `image` | `-ImagePath` 指定图片，或在托盘/控制面板里选择图片 | **无** | 缺图时自动回退为纯黑屏并写日志；选择过的图片路径会随 `settings.conf` 保存 |
 
 > 自定义文字（`-Text` 参数或 `遮罩文字.txt`）只对**维护伪装 / 锁屏伪装**生效；纯黑屏与图片模式一律不叠文字。
-
-> 图片模式的入口和持久化：托盘『遮罩模式 → 图片伪装…（选择图片）』选中的图片路径会写入 `settings.conf` 的 `ImagePath=`，重启后保持，不会重启就变回纯黑屏；托盘里还会显示当前图片文件名。
 
 ### 互斥与联动规则 Constraints & Dependencies
 
@@ -190,11 +218,8 @@ To prevent unrecoverable states or wasted resources, these rules apply automatic
 | 远控收遮罩需远程检测 | Can't enable remote-hide without remote-detect; disabling remote-detect auto-disables remote-hide |
 | 黑屏/图片模式→防烧屏 | Black/image modes force anti-burn off (drift would break a pure black / picture screen); the tray item is greyed out |
 | 图片模式需图片 | `-Mode image` without a valid `-ImagePath` falls back to pure black (logged) |
-| 热键单主键 | A hotkey is one modifier combo + exactly one main key; `Ctrl+F12+F11` is rejected (previously the last key silently won) |
 
 > 所有冲突在**启动、切换模式、开始遮罩前**统一校验（`NormalizeConflicts`），自动关闭冲突项并写日志 `设置冲突：…`；托盘里当前不可用的开关会置灰并带悬停提示。
-
-> 写盘失败不会假装成功：`settings.conf` 保存失败会弹一次托盘气泡并写日志；`password.txt` 保存失败会弹窗提示"本次运行有效、重启恢复旧值"。
 
 ---
 
@@ -220,7 +245,7 @@ The self-test compares three phases (baseline / no-exclusion control / with-excl
 powershell -NoProfile -ExecutionPolicy Bypass -File .\test-suite.ps1
 ```
 
-覆盖 35 项：C# 编译 / UTF-8 BOM / 热键解析 / 密码净化 / 设置读写往返 / 4 线程日志并发 / 锁屏文本无秒 / 25 轮遮罩对象开关的 GDI+USER 句柄与内存 / 新托盘布局（状态行 + 单个主操作）/ 无密码时的开始确认 / 远控判定不误报 / 端到端 `-DemoMs` 演示（含日志断言）/ **端到端"启动后默认不遮罩"** / 真实 `settings.conf` 未被测试改动。全部 PASS 才算通过，失败项会直接打印原因；测试只使用 `%TEMP%` 临时目录，不会改动你的真实配置。
+覆盖 75 项：C# 编译 / UTF-8 BOM / 热键解析（含多主键拒绝）/ 密码净化 / 设置读写往返（含图片模式与图片路径、非法模式拒绝）/ 4 线程日志并发 / 锁屏文本无秒 / 25 轮遮罩对象开关的 GDI+USER 句柄与内存 / 新托盘布局（状态行 + 单个主操作）/ 无密码时的开始确认 / **开始遮罩二次确认编排（密码步→解锁提示步，任一步取消都不遮罩）** / **单项设置入口的冲突避让（无密码拒绝屏蔽鼠标/灭屏、灭屏拒绝压亮度/防烧屏、黑屏拒绝防烧屏、缺图拒绝图片模式等）** / 控制面板构造与控件完整性 / **控制面板交互（切模式、开关切换、冲突项置灰、自定义文字落盘、联动关闭远控收遮罩、自动写回 settings.conf）** / 远控判定不误报 / 端到端 `-DemoMs` 演示（含日志断言）/ **端到端"启动后默认不遮罩"** / 真实 `settings.conf` 未被测试改动。全部 PASS 才算通过，失败项会直接打印原因；测试只使用 `%TEMP%` 临时目录，不会改动你的真实配置。
 
 ---
 
@@ -231,13 +256,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test-suite.ps1
 | `-Mode maintenance` (default) | Dark overlay + "System maintenance" + fake progress percentage |
 | `-Mode black` | Pure black screen (looks like monitor is off) |
 | `-Mode lockstyle` | Lock screen wallpaper + large clock (`HH:mm`, no seconds — the text is stable within a minute, so nothing redraws every second) + "Locked · Do not touch" |
-| `-Mode image -ImagePath path` | Custom image overlay (the path is saved to `settings.conf` and kept across restarts; the tray also offers 遮罩模式 → 图片伪装…（选择图片）) |
+| `-Mode image -ImagePath path` | Custom image overlay |
 | `-Text 'line1\|line2'` | Custom overlay text; use `\|` or newlines (or `\n`) for multiple lines; works with any mode. **If `-Text` is not set, reads from `overlay-text.txt` in the same directory** |
 | `-Password 1234` | **Default: 1234**. Type password silently to unlock while overlay is shown (no prompts, nothing typed into your project); pass `-Password ''` to disable password (hotkey toggles directly) |
 | `-Hotkey 'Ctrl+Shift+Alt+F12'` | Custom hotkey (supports F1-F24, letters, Esc, Pause, etc.) |
 | `-ScreenOff` | Turn off monitor power when overlay is shown (more convincing "away" look; any keyboard/mouse input wakes the monitor, but overlay remains) |
 | `-DimBrightness` | Lower physical brightness to minimum when overlay is shown, auto-restore when hidden (fallback beyond `-ScreenOff`) |
 | `-EatClicks` | Overlay eats mouse clicks (default: clicks pass through for AI; **enabling this also blocks AI mouse input**) |
+| `-KeyboardOnly` | Block the keyboard only; mouse, touchpad and clicks all pass through (equivalent to `-BlockMouse:$false -BlockTouchpad:$false -EatClicks:$false`). Requires a password, otherwise the keyboard isn't swallowed at all |
 | `-BlockMouse` (on by default) | **Block real mouse input** during overlay (movement, clicks, scroll all ignored); AI injected mouse input passes through. `-BlockMouse:$false` to disable |
 | `-BlockTouchpad` (on by default) | **Disable entire precision touchpad** during overlay (3/4-finger gestures, tap all disabled), auto-restore on unlock. `-BlockTouchpad:$false` to disable |
 | `-FixTouchpad` | Emergency: restore touchpad and exit (use if touchpad is stuck disabled) |
@@ -251,6 +277,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test-suite.ps1
 | `-RemoveTouchpadDevice` | Remove the two scheduled tasks and device record |
 | `-TouchpadMode auto\|registry\|device\|off` | Touchpad blocking mode, default `auto` (device-level if configured, registry otherwise) |
 | `-TouchpadInstanceId "ID"` | Manually specify touchpad device instance ID (when auto-detection is inaccurate) |
+| `-Settings` | Open the graphical control panel at startup (tray app keeps running; closing the panel doesn't exit) |
 | `-Replace` | Kill old Privacy Screen instances before starting (use when old instance holds the single-instance lock) |
 | `-AntiBurn` (on by default) | Anti-burn-in: text/image drifts slightly every 20s + subtle background brightness change. `-AntiBurn:$false` to disable |
 | `-HideConsole` | Hide console window (use with `silent-launch.exe` for completely windowless operation) |
@@ -278,6 +305,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\privacy-screen.ps1 -HideCo
 
 :: Keep physical mouse usable (rely only on touchpad disable for gestures)
 powershell -NoProfile -ExecutionPolicy Bypass -File .\privacy-screen.ps1 -BlockMouse:$false
+
+:: Keyboard-only blocking: mouse / touchpad / clicks keep working (needs a password)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\privacy-screen.ps1 -KeyboardOnly
 ```
 
 ---
@@ -393,6 +423,24 @@ UI 线程已恢复响应。
 
 ---
 
+## 2026-12-12 缺陷修复 Fixed Issues
+
+| 问题 | 修复 |
+|---|---|
+| **图片模式无法持久化**：托盘菜单没有图片模式，`LoadSettings` 也明确排除了 `image`，重启后悄悄丢失 | 配置文件保存/恢复 `ImagePath`，模式列表接纳 `image`；托盘与面板都能选图后切到图片模式 |
+| **触控板禁用/恢复可能抢跑**：每次 Show/Hide 各起一个后台线程，"恢复"可能先完成、"禁用"后落地 —— 解锁后触控板仍是死的 | 改为「最新目标状态 + 单工作线程」串行执行（与显示器电源同一模式），最后落地的一定是最后一次请求 |
+| **启动器破坏带空格的参数**：`silent-launch.exe` 把参数直接拼成一行，`-Text "hello world"`、含空格的图片路径会被拆成多个参数 | 按 `CommandLineToArgvW` 规则转义每个参数（反斜杠/引号完整处理） |
+| **密码保存失败仍提示成功**：写 `password.txt` 的异常被吞掉，界面照旧说"已保存"，重启后悄悄恢复旧密码 | 保存失败会写日志并弹窗明确告知；关闭密码时若删不掉文件则改写为空文件，避免旧密码复活 |
+| **配置读写静默失败**：`SaveSettings` / `LoadSettings` 的异常全部吞掉，磁盘只读、文件被占用时毫无提示 | 两侧都记日志；日志路径提前初始化，读取阶段失败也能落盘 |
+| **热键解析接受多个主键**：`Ctrl+F11+F12` 只保留最后一个，注册出的热键与用户预期不符 | 直接拒绝含多个主键的写法；热键被占用时托盘/面板都会明确提示，原热键保持不变 |
+| **设置被拒绝后菜单勾选状态不回滚**（例如无密码时勾"屏蔽鼠标"） | 托盘开关回调改为返回成功与否，被拒绝时立即重建菜单显示真实值 |
+| **新增图形化控制面板** | 见上文「图形界面 Control Panel」，与托盘共用同一套设置入口；暗色现代化主题、分段式模式选择、自绘开关、深色标题栏 |
+| **开始遮罩的二次确认被拆成可测试的编排** | `ConfirmStartCore(密码确认, 解锁提示)`：先验密码、再让用户看解锁方式并确认，任一步取消都不遮罩；所有入口（托盘/热键/双击/面板）都走同一函数 |
+| **单项设置入口缺少冲突校验**（只靠启动时 `NormalizeConflicts` 收口，运行时仍可能写入冲突值） | 每个 `Set*` 入口在赋值前先校验并拒绝；图片模式现在同时要求文件真实存在；面板上对应开关立即置灰/回滚 |
+| **与上游 review #3 对齐** | 保留 `-KeyboardOnly`、触控板串行 worker 的退出竞态加固（退出阶段只允许恢复）、`settings.conf` 写失败托盘气泡、`password.txt` 临时文件+回读校验、`silent-launch.vbs` 参数转义；本分支在此之上增加图形界面与运行时避让 |
+
+---
+
 ## 远程控制联动 Remote Control Integration
 
 Use case: you're away from your PC, controlling it via phone with Sunlogin; after disconnect, privacy protection auto-restores.
@@ -428,7 +476,7 @@ On Windows 11, the default terminal host is **Windows Terminal**, which ignores 
 | `silent-launch.cmd` | Fallback; same as above, plus a brief flash |
 | `run.cmd` | With console window (for debugging / first use, shows startup info and errors) |
 
-`silent-launch.exe` supports passing through arguments, e.g. `silent-launch.exe -Mode black -Text "Training"`.
+`silent-launch.exe` supports passing through arguments, e.g. `silent-launch.exe -Mode black -Text "Training"` or `silent-launch.exe -Settings`（直接打开控制面板）. Arguments containing spaces are quoted correctly.
 Launcher source is in `build-launcher.ps1`; run it to recompile.
 
 With the console hidden, there's no window to close: exit via tray icon (type password to unlock first) or Task Manager; diagnostic info is in `privacy-screen.log`.
@@ -473,13 +521,11 @@ Default password: **1234**.
 
 Three ways to change the password (choose one):
 
-1. **Tray menu** (recommended): Right-click tray → 密码与热键 → 修改密码… → enter new password in the dialog. Effective immediately, auto-saved to `password.txt`.
+1. **Tray menu / 控制面板** (recommended): Right-click tray → 密码与热键 → 修改密码…（或控制面板 → 密码与热键 → 修改密码…）→ enter new password in the dialog. Effective immediately, auto-saved to `password.txt`.
 2. **Edit file**: Create/edit **`password.txt`** in the same directory, write the password (digits and letters only), effective on next launch.
 3. **Command line**: `-Password newpassword` parameter (for single-launch use).
 
 Priority: `password.txt` > `-Password` parameter > default `1234`.
-
-> 写 `password.txt` 失败（被占用、只读、没有写权限）会弹窗明确提示：新密码只在本次运行内有效，重启会恢复旧密码；托盘『关闭密码』删除失败同样会弹窗提醒手动删除。
 
 > **开始遮罩前会先要你输入一遍密码**（托盘『开始遮罩…』/ 热键 / 双击托盘都走这一步），确认你还记得它；随后弹出解锁方式说明（输密码在哪都能解锁、热键是什么），点确认才真正盖遮罩。这样不会出现"盖上之后才发现密码忘了"的死局。
 
@@ -546,11 +592,12 @@ New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies
 ├── silent-launch.vbs       # 备用启动器 Fallback launcher
 ├── silent-launch.cmd       # 备用启动器 Fallback launcher
 ├── run.cmd                 # 带窗口启动 Console launcher (for debugging)
+├── open-settings.cmd       # 打开图形化控制面板 Open the graphical control panel
 ├── build-launcher.ps1      # 编译 silent-launch.exe 的脚本 Build script for silent-launch.exe
 ├── restore-touchpad.cmd    # 触控板卡在禁用时手动恢复 Manual touchpad restore
 ├── setup-touchpad.cmd      # 配置触控板设备级屏蔽 Configure touchpad device-level blocking
 ├── selfcheck.ps1           # GDI+DXGI 截图豁免自检 Screenshot exclusion self-test
-├── test-suite.ps1          # 全局回归测试（51 项）Global regression suite
+├── test-suite.ps1          # 全局回归测试（75 项）Global regression suite
 ├── diagnose.ps1            # 输入与远程诊断 Input & remote diagnostic
 ├── diagnose.cmd            # 诊断启动器 Diagnostic launcher
 ├── overlay-text.txt        # (可选) 自定义遮罩文字 Custom overlay text

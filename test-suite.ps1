@@ -74,7 +74,7 @@ try {
     $m = 0; $v = 0
     Check '热键未知键名被拒' (-not [HotkeyParser]::TryParse('Ctrl+Nope', [ref]$m, [ref]$v))
     $m = 0; $v = 0
-    Check '热键重复主键被拒（Ctrl+F12+F11）' (-not [HotkeyParser]::TryParse('Ctrl+F12+F11', [ref]$m, [ref]$v)) "m=$m v=$v"
+    Check '热键多个主键被拒' (-not [HotkeyParser]::TryParse('Ctrl+F11+F12', [ref]$m, [ref]$v))
 } catch { Check '热键解析' $false $_.Exception.Message }
 
 # ---------- 3. 密码净化（防自锁） ----------
@@ -90,7 +90,7 @@ $tmp = Join-Path $env:TEMP ('ps-cfg-' + [guid]::NewGuid().ToString('N'))
 try {
     New-Item -ItemType Directory -Path $tmp | Out-Null
     [PrivacyEngine]::AppDir = $tmp
-    [PrivacyEngine]::Mode = 'image'
+    [PrivacyEngine]::Mode = 'lockstyle'
     [PrivacyEngine]::Hotkey = 'Ctrl+Alt+F9'
     [PrivacyEngine]::AntiBurn = $false
     [PrivacyEngine]::BlockMouse = $true
@@ -100,16 +100,13 @@ try {
     [PrivacyEngine]::DimBrightness = $true
     [PrivacyEngine]::RemoteDetect = $false
     [PrivacyEngine]::RemoteHideOverlay = $false
-    [PrivacyEngine]::ImagePath = 'C:\pics\my wall 1.png'
     $saveResult = [PrivacyEngine]::SaveSettings()
+    Check 'SaveSettings 返回成功' ($saveResult -eq $true)
     $cfgPath = Join-Path $tmp 'settings.conf'
     Check '设置写入临时目录' (Test-Path $cfgPath)
     $cfg = [System.IO.File]::ReadAllText($cfgPath, [System.Text.Encoding]::UTF8)
-    Check '设置内容含 Mode' ($cfg -match 'Mode=image')
-    Check '设置内容含 ImagePath（含空格路径）' ($cfg.Contains('ImagePath=C:\pics\my wall 1.png'))
-    Check 'SaveSettings 返回成功' ($saveResult -eq $true)
+    Check '设置内容含 Mode' ($cfg -match 'Mode=lockstyle')
     [PrivacyEngine]::Mode = 'maintenance'
-    [PrivacyEngine]::ImagePath = ''
     [PrivacyEngine]::Hotkey = ''
     [PrivacyEngine]::AntiBurn = $true
     [PrivacyEngine]::BlockTouchpad = $true
@@ -117,10 +114,30 @@ try {
     [PrivacyEngine]::RemoteDetect = $true
     [PrivacyEngine]::RemoteHideOverlay = $true
     [PrivacyEngine]::LoadSettings()
-    Check '设置往返：Mode' ([PrivacyEngine]::Mode -eq 'image') ([PrivacyEngine]::Mode)
-    Check '设置往返：ImagePath' ([PrivacyEngine]::ImagePath -eq 'C:\pics\my wall 1.png') ([PrivacyEngine]::ImagePath)
+    Check '设置往返：Mode' ([PrivacyEngine]::Mode -eq 'lockstyle') ([PrivacyEngine]::Mode)
     Check '设置往返：Hotkey' ([PrivacyEngine]::Hotkey -eq 'Ctrl+Alt+F9') ([PrivacyEngine]::Hotkey)
     Check '设置往返：布尔项' ((-not [PrivacyEngine]::AntiBurn) -and [PrivacyEngine]::DimBrightness -and (-not [PrivacyEngine]::RemoteDetect) -and (-not [PrivacyEngine]::RemoteHideOverlay) -and (-not [PrivacyEngine]::BlockTouchpad))
+
+    # 图片模式与图片路径必须能跨重启恢复（以前 image 被 LoadSettings 丢弃）
+    $imgPath = Join-Path $tmp 'wall.png'
+    [System.IO.File]::WriteAllBytes($imgPath, [byte[]](0x89, 0x50, 0x4E, 0x47))
+    [PrivacyEngine]::Mode = 'image'
+    [PrivacyEngine]::ImagePath = $imgPath
+    $null = [PrivacyEngine]::SaveSettings()
+    [PrivacyEngine]::Mode = 'black'
+    [PrivacyEngine]::ImagePath = ''
+    [PrivacyEngine]::LoadSettings()
+    Check '设置往返：图片模式' ([PrivacyEngine]::Mode -eq 'image') ([PrivacyEngine]::Mode)
+    Check '设置往返：图片路径' ([PrivacyEngine]::ImagePath -eq $imgPath) ([PrivacyEngine]::ImagePath)
+
+    # 带空格的图片路径必须原样写入配置
+    [PrivacyEngine]::ImagePath = 'C:\pics\my wall 1.png'
+    $null = [PrivacyEngine]::SaveSettings()
+    $cfgSpace = [System.IO.File]::ReadAllText($cfgPath, [System.Text.Encoding]::UTF8)
+    Check '设置内容含带空格 ImagePath' ($cfgSpace.Contains('ImagePath=C:\pics\my wall 1.png'))
+    Check '非法模式被拒' (-not [PrivacyEngine]::SetMode('nope'))
+    [PrivacyEngine]::Mode = 'maintenance'
+    [PrivacyEngine]::ImagePath = ''
 } catch { Check '设置读写' $false $_.Exception.Message } finally {
     [PrivacyEngine]::AppDir = $root
     if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
@@ -198,6 +215,31 @@ try {
     [PrivacyEngine]::BlockMouse = $oldMouse; [PrivacyEngine]::ImagePath = $oldImg
 } catch { Check '设置冲突收口' $false $_.Exception.Message }
 
+# ---------- 6d. 冲突避让：单项设置入口本身也要拒绝冲突组合 ----------
+try {
+    $oldMode2 = [PrivacyEngine]::Mode; $oldPwd2 = [PrivacyEngine]::Password
+    $oldOff2 = [PrivacyEngine]::ScreenOff; $oldImg2 = [PrivacyEngine]::ImagePath
+    $oldRd2 = [PrivacyEngine]::RemoteDetect
+    [PrivacyEngine]::Password = ''
+    Check '避让：无密码拒绝屏蔽鼠标' (-not [PrivacyEngine]::SetBlockMouse($true))
+    Check '避让：无密码拒绝灭屏' (-not [PrivacyEngine]::SetScreenOff($true))
+    [PrivacyEngine]::Password = '9'
+    [PrivacyEngine]::ScreenOff = $true
+    Check '避让：灭屏时拒绝压亮度' (-not [PrivacyEngine]::SetDimBrightness($true))
+    Check '避让：灭屏时拒绝防烧屏' (-not [PrivacyEngine]::SetAntiBurn($true))
+    [PrivacyEngine]::ScreenOff = $false
+    [PrivacyEngine]::Mode = 'black'
+    Check '避让：纯黑屏拒绝防烧屏' (-not [PrivacyEngine]::SetAntiBurn($true))
+    [PrivacyEngine]::Mode = 'maintenance'
+    [PrivacyEngine]::RemoteDetect = $false
+    Check '避让：关闭检测时拒绝收遮罩' (-not [PrivacyEngine]::SetRemoteHideOverlay($true))
+    [PrivacyEngine]::ImagePath = (Join-Path $env:TEMP ('missing-' + [guid]::NewGuid().ToString('N') + '.png'))
+    Check '避让：图片不存在拒绝图片模式' (-not [PrivacyEngine]::SetMode('image'))
+    [PrivacyEngine]::Mode = $oldMode2; [PrivacyEngine]::Password = $oldPwd2
+    [PrivacyEngine]::ScreenOff = $oldOff2; [PrivacyEngine]::ImagePath = $oldImg2
+    [PrivacyEngine]::RemoteDetect = $oldRd2
+} catch { Check '冲突避让设置入口' $false $_.Exception.Message }
+
 # ---------- 7. 遮罩对象 Dispose 资源泄漏（25 轮，含锁屏壁纸） ----------
 try {
     Add-Type @"
@@ -244,7 +286,7 @@ try {
         Check '第 2 项是主操作（开始/停止）' ($menu.Items[1].Text -match '开始遮罩|停止遮罩') ("text={0}" -f $menu.Items[1].Text)
         $modeMenu = $menu.Items[3]
         $modeTexts = @($modeMenu.DropDownItems | ForEach-Object { $_.Text })
-        Check '模式子菜单含图片伪装入口' (@($modeTexts | Where-Object { $_ -like '图片伪装*' }).Count -eq 1) ("items=" + ($modeTexts -join ' | '))
+        Check '模式子菜单含图片入口' (@($modeTexts | Where-Object { $_ -like '自定义图片*' }).Count -eq 1) ("items=" + ($modeTexts -join ' | '))
         $menu.Dispose()
     }
 } catch { Check '托盘菜单' $false $_.Exception.Message }
@@ -256,6 +298,109 @@ try {
     Check '无密码时确认开始直接通过' ([PrivacyEngine]::ConfirmPasswordForStart() -eq $true)
     [PrivacyEngine]::Password = $oldPwd
 } catch { Check '开始遮罩密码确认' $false $_.Exception.Message }
+
+# ---------- 8b2. 开始遮罩二次确认：先密码、再解锁提示，两步都通过才继续 ----------
+try {
+    $steps = New-Object System.Collections.Generic.List[string]
+    $okPwd = [Func[bool]]{ $steps.Add('pwd'); return $true }
+    $okHint = [Func[bool]]{ $steps.Add('hint'); return $true }
+    $ok = [PrivacyEngine]::ConfirmStartCore($okPwd, $okHint)
+    Check '二次确认：两步通过才继续' ($ok -and ($steps.Count -eq 2) -and ($steps[0] -eq 'pwd') -and ($steps[1] -eq 'hint')) ("steps=" + ($steps -join '>'))
+    Check '二次确认：编排本身不直接遮罩' (-not [PrivacyEngine]::IsShown)
+
+    $steps.Clear()
+    $noPwd = [Func[bool]]{ $steps.Add('pwd'); return $false }
+    $neverHint = [Func[bool]]{ $steps.Add('hint'); return $true }
+    Check '二次确认：密码步取消后不再提示' ((-not [PrivacyEngine]::ConfirmStartCore($noPwd, $neverHint)) -and ($steps.Count -eq 1))
+
+    $steps.Clear()
+    $okPwd2 = [Func[bool]]{ $steps.Add('pwd'); return $true }
+    $noHint = [Func[bool]]{ $steps.Add('hint'); return $false }
+    Check '二次确认：解锁提示取消则不遮罩' ((-not [PrivacyEngine]::ConfirmStartCore($okPwd2, $noHint)) -and ($steps.Count -eq 2) -and (-not [PrivacyEngine]::IsShown))
+} catch { Check '开始遮罩二次确认' $false $_.Exception.Message }
+
+# ---------- 8c. 图形界面控制面板：构造、填充、释放（不显示，避免抢焦点） ----------
+try {
+    $panel = New-Object ControlPanelForm
+    $panel.RefreshFromEngine()
+    Check '控制面板可构造并刷新' ($panel.Text -match '控制面板')
+    Check '控制面板控件齐全' ($panel.Controls.Count -ge 5) ("controls={0}" -f $panel.Controls.Count)
+    $panel.Dispose()
+} catch { Check '图形界面控制面板' $false $_.Exception.Message }
+
+# ---------- 8d. 图形界面交互：改模式/开关/文字后引擎与配置文件同步 ----------
+$uiTmp = Join-Path $env:TEMP ('ps-ui-' + [guid]::NewGuid().ToString('N'))
+try {
+    New-Item -ItemType Directory -Path $uiTmp | Out-Null
+    $oldUi = @{
+        AppDir = [PrivacyEngine]::AppDir; Mode = [PrivacyEngine]::Mode; Password = [PrivacyEngine]::Password
+        BlockMouse = [PrivacyEngine]::BlockMouse; RemoteDetect = [PrivacyEngine]::RemoteDetect
+        RemoteHideOverlay = [PrivacyEngine]::RemoteHideOverlay; CustomText = [PrivacyEngine]::CustomText
+        CustomTextPath = [PrivacyEngine]::CustomTextPath; AntiBurn = [PrivacyEngine]::AntiBurn
+    }
+    [PrivacyEngine]::AppDir = $uiTmp
+    [PrivacyEngine]::Password = '9'
+    [PrivacyEngine]::Mode = 'maintenance'
+    [PrivacyEngine]::BlockMouse = $false
+    [PrivacyEngine]::RemoteDetect = $true
+    [PrivacyEngine]::RemoteHideOverlay = $true
+    [PrivacyEngine]::CustomText = ''
+    [PrivacyEngine]::CustomTextPath = Join-Path $uiTmp 'overlay-text.txt'
+
+    function Find-Ctl($root, $tag) {
+        foreach ($c in $root.Controls) {
+            if ($c.Tag -eq $tag) { return $c }
+            $r = Find-Ctl $c $tag
+            if ($r) { return $r }
+        }
+        return $null
+    }
+
+    $panel = New-Object ControlPanelForm
+    $seg = Find-Ctl $panel 'black'
+    $seg.Selected = $true
+    Check '面板：切模式写入引擎' ([PrivacyEngine]::Mode -eq 'black') ([PrivacyEngine]::Mode)
+    Check '面板：纯黑屏时防烧屏置灰' (-not (Find-Ctl $panel 'AntiBurn').Enabled)
+
+    $cb = Find-Ctl $panel 'BlockMouse'
+    Check '面板：有密码时屏蔽鼠标可用' ($cb.Enabled)
+    $cb.Checked = $true
+    Check '面板：勾选开关写入引擎' ([PrivacyEngine]::BlockMouse -eq $true)
+
+    $rd = Find-Ctl $panel 'RemoteDetect'
+    $rd.Checked = $false
+    Check '面板：关闭远控检测联动收遮罩' ((-not [PrivacyEngine]::RemoteDetect) -and (-not [PrivacyEngine]::RemoteHideOverlay))
+    Check '面板：关闭远控检测后收遮罩置灰' (-not (Find-Ctl $panel 'RemoteHideOverlay').Enabled)
+
+    # 关闭远控检测时必须把"远控放行"状态收回来，否则鼠标键盘会一直保持放行
+    $fld = [PrivacyEngine].GetField('_remoteActive', [System.Reflection.BindingFlags]'NonPublic,Static')
+    $fld.SetValue($null, $true)
+    [PrivacyEngine]::SetRemoteDetect($false) | Out-Null
+    Check '面板：关闭远控检测时收回远控放行' (-not $fld.GetValue($null))
+
+    $tb = Find-Ctl $panel 'CustomText'
+    $tb.Text = 'ui-test'
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($sw.ElapsedMilliseconds -lt 2000) {
+        [System.Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 50
+        if (Test-Path ([PrivacyEngine]::CustomTextPath)) { break }
+    }
+    $uiText = if (Test-Path ([PrivacyEngine]::CustomTextPath)) { [System.IO.File]::ReadAllText([PrivacyEngine]::CustomTextPath, [System.Text.Encoding]::UTF8) } else { '' }
+    Check '面板：自定义文字落到 overlay-text.txt' ($uiText -match 'ui-test') ("text=" + $uiText)
+    $cfgUi = [System.IO.File]::ReadAllText((Join-Path $uiTmp 'settings.conf'), [System.Text.Encoding]::UTF8)
+    Check '面板：改动自动保存到 settings.conf' (($cfgUi -match 'Mode=black') -and ($cfgUi -match 'BlockMouse=1'))
+
+    $panel.Dispose()
+    foreach ($k in $oldUi.Keys) {
+        $pi = [PrivacyEngine].GetProperty($k, [System.Reflection.BindingFlags]'Public,Static')
+        if ($pi) { $pi.SetValue($null, $oldUi[$k], $null) }
+    }
+} catch { Check '图形界面交互' $false $_.Exception.Message } finally {
+    if ($panel) { try { $panel.Dispose() } catch { } }
+    [PrivacyEngine]::AppDir = $root
+    if (Test-Path $uiTmp) { Remove-Item $uiTmp -Recurse -Force -ErrorAction SilentlyContinue }
+}
 
 # ---------- 9. 远控判定（本机空闲不应误判） ----------
 try {
@@ -345,7 +490,7 @@ RemoteHideOverlay=0
     if (Test-Path $e2e2) { Remove-Item $e2e2 -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-# ---------- 10c. 静默启动器参数转义（-Text "hello world" 必须作为带引号的一个参数转发） ----------
+# ---------- 10c. 静默启动器参数转义（-Text "hello world" 必须作为一个带引号的参数转发） ----------
 $launcher = Join-Path $root 'silent-launch.exe'
 $launcherChild = $null
 try {

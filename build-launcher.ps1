@@ -23,6 +23,34 @@ using System.Windows.Forms;
 
 public static class PrivacyScreenLauncher
 {
+    // 按 CommandLineToArgvW 的规则转义：以前直接 string.Join(" ")，
+    // 带空格的参数（-Text "hello world"、含空格的图片路径）会被拆成多个参数。
+    private static string QuoteArg(string arg)
+    {
+        if (string.IsNullOrEmpty(arg)) return "\"\"";
+        bool needQuote = arg.IndexOf(' ') >= 0 || arg.IndexOf('\t') >= 0 || arg.IndexOf('"') >= 0;
+        if (!needQuote) return arg;
+        StringBuilder sb = new StringBuilder();
+        sb.Append('"');
+        int backslashes = 0;
+        foreach (char c in arg)
+        {
+            if (c == '\\') { backslashes++; continue; }
+            if (c == '"')
+            {
+                sb.Append('\\', backslashes * 2 + 1);
+                sb.Append('"');
+                backslashes = 0;
+                continue;
+            }
+            if (backslashes > 0) { sb.Append('\\', backslashes); backslashes = 0; }
+            sb.Append(c);
+        }
+        if (backslashes > 0) sb.Append('\\', backslashes * 2);
+        sb.Append('"');
+        return sb.ToString();
+    }
+
     [STAThread]
     public static void Main(string[] args)
     {
@@ -38,43 +66,16 @@ public static class PrivacyScreenLauncher
         string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
             @"WindowsPowerShell\v1.0\powershell.exe");
 
-        // 以前直接 string.Join(" ", args)：-Text "hello world" 会被拆成两个参数、
-        // 带空格的图片路径会解析失败。这里按 Windows 命令行规则逐个加引号转义。
-        StringBuilder extra = new StringBuilder();
-        if (args != null)
-        {
-            foreach (string a in args)
-            {
-                extra.Append(' ');
-                extra.Append(Quote(a));
-            }
-        }
+        string extra = "";
+        if (args != null && args.Length > 0) extra = " " + string.Join(" ", Array.ConvertAll(args, QuoteArg));
 
         ProcessStartInfo psi = new ProcessStartInfo();
         psi.FileName = ps;
-        psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\" -HideConsole" + extra.ToString();
+        psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\" -HideConsole" + extra;
         psi.WorkingDirectory = dir;
         psi.UseShellExecute = false;
         psi.CreateNoWindow = true;
         Process.Start(psi);
-    }
-
-    // Windows 命令行转义：含空格/制表符/引号（或空串）的参数整体加双引号；
-    // 参数里原有的反斜杠按"后面跟引号/结尾"加倍，内部引号写成 \"。
-    private static string Quote(string s)
-    {
-        if (s.Length > 0 && s.IndexOfAny(new char[] { ' ', '\t', '"', '\n', '\r' }) < 0) return s;
-        StringBuilder sb = new StringBuilder("\"");
-        int bs = 0;
-        foreach (char c in s)
-        {
-            if (c == '\\') { sb.Append(c); bs++; }
-            else if (c == '"') { sb.Append('\\', bs + 1); sb.Append('"'); bs = 0; }
-            else { sb.Append(c); bs = 0; }
-        }
-        sb.Append('\\', bs);
-        sb.Append('"');
-        return sb.ToString();
     }
 }
 '@
