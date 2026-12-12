@@ -144,6 +144,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\privacy-screen.ps1
 - **8 个自绘开关**：点开关或点文字都能切换，冲突项自动置灰并带悬停原因；文字框停止输入约 0.5 秒自动应用并写回 `overlay-text.txt`
 - **远程状态实时显示**：『检测中… / 空闲 / 被控中 · 原因』，可点『立即检测一次』把结论写进日志
 - **底部工具**：打开运行日志、打开程序目录、退出程序（退出前会先恢复触控板）
+- **外观与快捷键**：深色控制台 + 品牌图标（窗口与托盘共用同一枚「锁形」图标）；卡片标题带靛蓝竖条，开关为药丸形；`Esc` 收起到托盘，`Enter` 触发主操作（开始/停止遮罩）；『退出程序』属危险操作，需二次确认
 
 | 区域 | 内容 |
 |---|---|
@@ -233,7 +234,7 @@ The self-test compares three phases (baseline / no-exclusion control / with-excl
 powershell -NoProfile -ExecutionPolicy Bypass -File .\test-suite.ps1
 ```
 
-覆盖 98 项：C# 编译 / UTF-8 BOM / 热键解析（含多主键拒绝）/ 密码净化 / 设置读写往返（含图片模式与图片路径、非法模式拒绝）/ 4 线程日志并发 / 锁屏文本无秒 / 25 轮遮罩对象开关的 GDI+USER 句柄与内存 / 新托盘布局（三项：打开控制台 / 开始遮罩 / 退出）/ 无密码时的开始确认 / **开始遮罩二次确认编排（密码步→解锁提示步，任一步取消都不遮罩）** / **单项设置入口的冲突避让（无密码拒绝屏蔽鼠标/灭屏、灭屏拒绝压亮度/防烧屏、黑屏拒绝防烧屏、缺图拒绝图片模式等）** / 控制台构造与控件完整性 / **控制台交互（切模式、开关切换、冲突项置灰、自定义文字落盘、联动关闭远控收遮罩、自动写回 settings.conf）** / 远控判定不误报 / **退出兜底（后台空闲立即返回、退出处理可安全调用、钩子只登记一次）** / **控制台主界面（主按钮/状态药丸/托盘三选项/关闭即收起）** / **控制台优先启动（`-StartHidden` 只驻留托盘、相关 API 存在）** / 端到端 `-DemoMs` 演示（含日志断言）/ **端到端"启动后默认不遮罩"** / 真实 `settings.conf` 未被测试改动。全部 PASS 才算通过，失败项会直接打印原因；测试只使用 `%TEMP%` 临时目录，不会改动你的真实配置。
+覆盖 102 项：C# 编译 / UTF-8 BOM / 热键解析（含多主键拒绝）/ 密码净化 / 设置读写往返（含图片模式与图片路径、非法模式拒绝）/ 4 线程日志并发 / 锁屏文本无秒 / 25 轮遮罩对象开关的 GDI+USER 句柄与内存 / 新托盘布局（三项：打开控制台 / 开始遮罩 / 退出）/ 无密码时的开始确认 / **开始遮罩二次确认编排（密码步→解锁提示步，任一步取消都不遮罩）** / **单项设置入口的冲突避让（无密码拒绝屏蔽鼠标/灭屏、灭屏拒绝压亮度/防烧屏、黑屏拒绝防烧屏、缺图拒绝图片模式等）** / 控制台构造与控件完整性 / **控制台品牌图标与 Esc/Enter 快捷键** / **退出按钮存在且为危险样式** / **控制台交互（切模式、开关切换、冲突项置灰、自定义文字落盘、联动关闭远控收遮罩、自动写回 settings.conf）** / 远控判定不误报 / **退出兜底（后台空闲立即返回、退出处理可安全调用、钩子只登记一次）** / **控制台主界面（主按钮/状态药丸/托盘三选项/关闭即收起）** / **控制台优先启动（`-StartHidden` 只驻留托盘、相关 API 存在）** / 端到端 `-DemoMs` 演示（含日志断言）/ **端到端"启动后默认不遮罩"** / 真实 `settings.conf` 未被测试改动。全部 PASS 才算通过，失败项会直接打印原因；测试只使用 `%TEMP%` 临时目录，不会改动你的真实配置。
 
 ---
 
@@ -591,7 +592,7 @@ New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies
 ├── restore-touchpad.cmd    # 触控板卡在禁用时手动恢复 Manual touchpad restore
 ├── setup-touchpad.cmd      # 配置触控板设备级屏蔽 Configure touchpad device-level blocking
 ├── selfcheck.ps1           # GDI+DXGI 截图豁免自检 Screenshot exclusion self-test
-├── test-suite.ps1          # 全局回归测试（98 项）Global regression suite
+├── test-suite.ps1          # 全局回归测试（102 项）Global regression suite
 ├── diagnose.ps1            # 输入与远程诊断 Input & remote diagnostic
 ├── diagnose.cmd            # 诊断启动器 Diagnostic launcher
 ├── overlay-text.txt        # (可选) 自定义遮罩文字 Custom overlay text

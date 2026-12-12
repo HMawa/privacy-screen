@@ -693,20 +693,23 @@ public class InputBlocker : IDisposable
 
 public static class UiTheme
 {
-    public static readonly Color Bg = Color.FromArgb(18, 20, 24);
-    public static readonly Color Card = Color.FromArgb(28, 31, 36);
-    public static readonly Color CardBorder = Color.FromArgb(45, 50, 59);
-    public static readonly Color Text = Color.FromArgb(232, 236, 242);
-    public static readonly Color Muted = Color.FromArgb(142, 150, 164);
-    public static readonly Color Accent = Color.FromArgb(64, 132, 245);
-    public static readonly Color AccentHover = Color.FromArgb(86, 149, 250);
-    public static readonly Color AccentPressed = Color.FromArgb(48, 112, 220);
+    public static readonly Color Bg = Color.FromArgb(16, 18, 22);
+    public static readonly Color Card = Color.FromArgb(23, 27, 33);
+    public static readonly Color CardBorder = Color.FromArgb(38, 44, 54);
+    public static readonly Color Text = Color.FromArgb(232, 238, 247);
+    public static readonly Color Muted = Color.FromArgb(138, 147, 163);
+    public static readonly Color Accent = Color.FromArgb(79, 107, 255);
+    public static readonly Color AccentHover = Color.FromArgb(106, 130, 255);
+    public static readonly Color AccentPressed = Color.FromArgb(58, 84, 224);
+    public static readonly Color AccentSoft = Color.FromArgb(38, 48, 84);
     public static readonly Color Selection = Color.FromArgb(30, 56, 94);
-    public static readonly Color TrackOff = Color.FromArgb(64, 70, 80);
-    public static readonly Color RowHover = Color.FromArgb(36, 40, 47);
-    public static readonly Color Ghost = Color.FromArgb(34, 38, 45);
-    public static readonly Color Success = Color.FromArgb(52, 199, 123);
-    public static readonly Color InputBg = Color.FromArgb(23, 26, 31);
+    public static readonly Color TrackOff = Color.FromArgb(58, 65, 77);
+    public static readonly Color RowHover = Color.FromArgb(32, 37, 45);
+    public static readonly Color Ghost = Color.FromArgb(30, 35, 42);
+    public static readonly Color Success = Color.FromArgb(58, 203, 138);
+    public static readonly Color Warning = Color.FromArgb(224, 164, 88);
+    public static readonly Color InputBg = Color.FromArgb(18, 22, 28);
+    public static readonly Color Divider = Color.FromArgb(33, 39, 48);
 
     // 字体缓存：面板反复开关时复用同一批 Font 对象，避免每个实例都新建字体造成 GDI 对象累积。
     // 不同字号/字重的数量是有限的，缓存本身也随进程生命周期存在，不会无限增长。
@@ -742,7 +745,7 @@ public static class UiDraw
     {
         System.Drawing.Drawing2D.GraphicsPath p = new System.Drawing.Drawing2D.GraphicsPath();
         int d = radius * 2;
-        if (r.Width <= d || r.Height <= d)
+        if (r.Width < d || r.Height < d)
         {
             p.AddRectangle(r);
             return p;
@@ -786,12 +789,15 @@ public class ModernCard : Panel
         Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
         UiDraw.FillRound(e.Graphics, r, Radius, UiTheme.Card);
         UiDraw.StrokeRound(e.Graphics, r, Radius, UiTheme.CardBorder, 1f);
+        // 卡片标题左侧的短竖条：统一每张卡片的视觉起点
+        UiDraw.FillRound(e.Graphics, new Rectangle(19, 12, 3, 12), 1, UiTheme.Accent);
     }
 }
 
 public class ModernButton : Button
 {
     public bool Primary;
+    public bool Danger;
     private bool _hover;
     private bool _pressed;
 
@@ -820,26 +826,36 @@ public class ModernButton : Button
         e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
         Color fill;
-        Color border;
+        Color border = Color.Empty;
         if (!Enabled)
         {
-            fill = Color.FromArgb(38, 42, 49);
-            border = Color.FromArgb(48, 53, 62);
+            fill = Color.FromArgb(26, 30, 37);
+            border = Color.FromArgb(34, 39, 47);
         }
         else if (Primary)
         {
             fill = _pressed ? UiTheme.AccentPressed : (_hover ? UiTheme.AccentHover : UiTheme.Accent);
-            border = fill;
+        }
+        else if (Danger)
+        {
+            fill = _pressed ? Color.FromArgb(62, 32, 37) : (_hover ? Color.FromArgb(54, 30, 34) : Color.FromArgb(28, 32, 39));
+            border = _hover ? Color.FromArgb(198, 92, 92) : UiTheme.CardBorder;
         }
         else
         {
-            fill = _pressed ? Color.FromArgb(27, 31, 37) : (_hover ? UiTheme.Ghost : UiTheme.Card);
-            border = _hover ? UiTheme.Accent : UiTheme.CardBorder;
+            fill = _pressed ? Color.FromArgb(22, 26, 32) : (_hover ? Color.FromArgb(30, 35, 43) : Color.FromArgb(28, 32, 39));
+            border = _hover ? Color.FromArgb(74, 83, 99) : UiTheme.CardBorder;
         }
-        UiDraw.FillRound(e.Graphics, r, 9, fill);
-        if (!Primary) UiDraw.StrokeRound(e.Graphics, r, 9, border, 1f);
+        UiDraw.FillRound(e.Graphics, r, 8, fill);
+        if (border != Color.Empty) UiDraw.StrokeRound(e.Graphics, r, 8, border, 1f);
+        if (Primary && Enabled)
+        {
+            // 顶部一条极淡的高光，让主操作看起来"可按"
+            using (Pen hp = new Pen(Color.FromArgb(34, 255, 255, 255), 1f))
+                e.Graphics.DrawLine(hp, r.X + 10, r.Y + 1, r.Right - 11, r.Y + 1);
+        }
 
-        Color textColor = Enabled ? (Primary ? Color.White : UiTheme.Text) : UiTheme.Muted;
+        Color textColor = Enabled ? (Primary ? Color.White : UiTheme.Text) : Color.FromArgb(96, 104, 118);
         TextRenderer.DrawText(e.Graphics, Text, Font, r,
             textColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         if (Focused && ShowFocusCues)
@@ -903,17 +919,17 @@ public class ModernToggle : Control
     {
         e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         int top = (Height - 22) / 2;
-        Rectangle track = new Rectangle(1, top, 42, 22);
+        Rectangle track = new Rectangle(0, top, 42, 22);
         Color trackColor;
-        if (!Enabled) trackColor = Color.FromArgb(48, 52, 60);
+        if (!Enabled) trackColor = Color.FromArgb(34, 39, 46);
         else if (_checked) trackColor = _hover ? UiTheme.AccentHover : UiTheme.Accent;
-        else trackColor = _hover ? Color.FromArgb(80, 87, 98) : UiTheme.TrackOff;
+        else trackColor = _hover ? Color.FromArgb(74, 82, 96) : UiTheme.TrackOff;
         UiDraw.FillRound(e.Graphics, track, 11, trackColor);
 
         int knob = 16;
         int kx = _checked ? track.Right - knob - 3 : track.X + 3;
         Rectangle knobRect = new Rectangle(kx, track.Y + 3, knob, knob);
-        using (SolidBrush b = new SolidBrush(Enabled ? Color.White : UiTheme.Muted))
+        using (SolidBrush b = new SolidBrush(Enabled ? Color.White : Color.FromArgb(123, 132, 148)))
             e.Graphics.FillEllipse(b, knobRect);
 
         if (Focused && ShowFocusCues)
@@ -983,11 +999,11 @@ public class ModernSegment : Control
     {
         e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
-        Color fill = _selected ? UiTheme.Selection : (_hover ? UiTheme.RowHover : UiTheme.InputBg);
-        Color border = _selected ? UiTheme.Accent : (_hover ? Color.FromArgb(72, 79, 90) : UiTheme.CardBorder);
+        Color fill = _selected ? UiTheme.Accent : (_hover ? UiTheme.RowHover : UiTheme.InputBg);
+        Color border = _selected ? UiTheme.Accent : (_hover ? Color.FromArgb(78, 88, 104) : UiTheme.CardBorder);
         UiDraw.FillRound(e.Graphics, r, 8, fill);
-        UiDraw.StrokeRound(e.Graphics, r, 8, border, _selected ? 1.6f : 1f);
-        Color text = _selected ? Color.White : UiTheme.Muted;
+        UiDraw.StrokeRound(e.Graphics, r, 8, border, 1f);
+        Color text = _selected ? Color.White : UiTheme.Text;
         TextRenderer.DrawText(e.Graphics, Text, _selected ? SelectedFont : Font, r, text,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }
@@ -1014,7 +1030,8 @@ public class ModernInput : Panel
         Box.Multiline = multiline;
         if (multiline)
         {
-            Box.ScrollBars = ScrollBars.Vertical;
+            // 隐藏系统浅色滚动条（深色主题下太扎眼）；滚轮与光标仍可滚动
+            Box.ScrollBars = ScrollBars.None;
             Box.AcceptsReturn = true;
         }
         Box.GotFocus += delegate { _focused = true; Invalidate(); };
@@ -1076,7 +1093,7 @@ public class ModernPill : Control
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                  ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         BackColor = UiTheme.Bg;
-        Size = new Size(112, 26);
+        Size = new Size(124, 30);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -1084,10 +1101,103 @@ public class ModernPill : Control
         e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
         UiDraw.FillRound(e.Graphics, r, Height / 2, Fill);
-        bool muted = (Fill.ToArgb() == UiTheme.TrackOff.ToArgb());
-        Color textColor = muted ? UiTheme.Muted : Color.White;
-        TextRenderer.DrawText(e.Graphics, Text, UiTheme.FontBold(8.5f), r, textColor,
+        bool muted = (Fill.ToArgb() != UiTheme.Success.ToArgb());
+        Color textColor = muted ? Color.FromArgb(196, 203, 214) : Color.White;
+        TextRenderer.DrawText(e.Graphics, Text, UiTheme.FontBold(9f), r, textColor,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+    }
+}
+
+// 品牌标记：圆角方块 + 白色锁形。窗口图标、任务栏、托盘共用同一套画法，
+// 全部在运行时用 GDI+ 绘制，不依赖外部 .ico 文件。
+public static class UiIcon
+{
+    public static Bitmap MakeMark(int size)
+    {
+        Bitmap bmp = new Bitmap(size, size);
+        using (Graphics g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            g.Clear(Color.Transparent);
+
+            float inset = size * 0.03f;
+            RectangleF rr = new RectangleF(inset, inset, size - inset * 2, size - inset * 2);
+            float radius = size * 0.26f;
+            using (System.Drawing.Drawing2D.GraphicsPath bg = RoundRectF(rr, radius))
+            using (System.Drawing.Drawing2D.LinearGradientBrush lg = new System.Drawing.Drawing2D.LinearGradientBrush(
+                new PointF(rr.Left, rr.Top), new PointF(rr.Right, rr.Bottom),
+                Color.FromArgb(104, 126, 255), Color.FromArgb(128, 96, 255)))
+            {
+                g.FillPath(lg, bg);
+            }
+
+            // 锁体
+            float bw = size * 0.44f;
+            float bh = size * 0.30f;
+            float bx = (size - bw) / 2f;
+            float by = size * 0.46f;
+            using (System.Drawing.Drawing2D.GraphicsPath body = RoundRectF(
+                new RectangleF(bx, by, bw, bh), Math.Max(2f, bh * 0.28f)))
+            using (SolidBrush wb = new SolidBrush(Color.White))
+            {
+                g.FillPath(wb, body);
+            }
+
+            // 锁梁：半圆弧 +（较大的尺寸上）两段短竖线
+            float sr = bw * 0.30f;
+            float scx = size / 2f;
+            using (Pen pen = new Pen(Color.White, Math.Max(2f, size * 0.075f)))
+            {
+                pen.StartCap = System.Drawing.Drawing2D.LineCap.Round;
+                pen.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                g.DrawArc(pen, scx - sr, by - sr, sr * 2, sr * 2, 180, 180);
+                if (size >= 24)
+                {
+                    g.DrawLine(pen, scx - sr, by, scx - sr, by + bh * 0.10f);
+                    g.DrawLine(pen, scx + sr, by, scx + sr, by + bh * 0.10f);
+                }
+            }
+
+            // 锁孔
+            float kw = Math.Max(1.5f, size * 0.055f);
+            float kh = Math.Max(2f, size * 0.11f);
+            using (SolidBrush kb = new SolidBrush(Color.FromArgb(235, 42, 48, 62)))
+                g.FillRectangle(kb, scx - kw / 2f, by + bh * 0.30f, kw, kh);
+        }
+        return bmp;
+    }
+
+    private static System.Drawing.Drawing2D.GraphicsPath RoundRectF(RectangleF r, float radius)
+    {
+        System.Drawing.Drawing2D.GraphicsPath p = new System.Drawing.Drawing2D.GraphicsPath();
+        float d = radius * 2;
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+
+    public static Icon CreateAppIcon()
+    {
+        using (Bitmap bmp = MakeMark(64))
+        {
+            IntPtr h = bmp.GetHicon();
+            try { using (Icon ic = Icon.FromHandle(h)) { return (Icon)ic.Clone(); } }
+            finally { Native.DestroyIcon(h); }
+        }
+    }
+
+    public static Icon CreateTrayIcon()
+    {
+        using (Bitmap bmp = MakeMark(32))
+        {
+            IntPtr h = bmp.GetHicon();
+            try { using (Icon ic = Icon.FromHandle(h)) { return (Icon)ic.Clone(); } }
+            finally { Native.DestroyIcon(h); }
+        }
     }
 }
 
@@ -1137,6 +1247,8 @@ public class ControlPanelForm : Form
         BackColor = UiTheme.Bg;
         ForeColor = UiTheme.Text;
         Font = UiTheme.FontRegular(9.5f);
+        Icon = UiIcon.CreateAppIcon();
+        KeyPreview = true;
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
         DoubleBuffered = true;
@@ -1194,6 +1306,23 @@ public class ControlPanelForm : Form
         base.OnFormClosing(e);
     }
 
+    // Esc = 收起到托盘；Enter 在非输入框聚焦时 = 触发主操作（开始/停止遮罩）
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.Escape)
+        {
+            Hide();
+            PrivacyEngine.ShowTrayHint();
+            return true;
+        }
+        if (keyData == Keys.Enter && !(ActiveControl is TextBox) && !(ActiveControl is ModernInput))
+        {
+            _primaryButton.PerformClick();
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
     private Label MakeLabel(Control parent, string text, int x, int y, int w, int h, Font font, Color color)
     {
         Label l = new Label();
@@ -1213,7 +1342,7 @@ public class ControlPanelForm : Form
         ModernCard c = new ModernCard();
         c.SetBounds(x, y, w, h);
         Controls.Add(c);
-        MakeLabel(c, title, 18, 8, w - 36, 22, UiTheme.FontBold(10.5f), UiTheme.Text);
+        MakeLabel(c, title, 28, 8, w - 46, 22, UiTheme.FontBold(10.5f), UiTheme.Text);
         return c;
     }
 
@@ -1258,6 +1387,7 @@ public class ControlPanelForm : Form
         l.AutoSize = false;
         l.ForeColor = UiTheme.Text;
         l.BackColor = UiTheme.Card;
+        l.Font = UiTheme.FontRegular(9f);
         l.Cursor = Cursors.Hand;
         // 点文字也能切换（比只能点小开关顺手）
         l.Click += delegate { if (t.Enabled) t.Checked = !t.Checked; };
@@ -1268,16 +1398,16 @@ public class ControlPanelForm : Form
     private void BuildHeader()
     {
         ModernBadge badge = new ModernBadge();
-        badge.SetBounds(24, 18, 46, 46);
+        badge.SetBounds(24, 16, 46, 46);
         Controls.Add(badge);
 
-        MakeLabel(this, "隐私屏", 86, 14, 300, 36, UiTheme.FontBold(18f), UiTheme.Text);
+        MakeLabel(this, "隐私屏", 86, 12, 300, 36, UiTheme.FontBold(19f), UiTheme.Text);
         MakeLabel(this, "截图豁免遮罩 · 真实输入屏蔽 · AI 与调试输出不受影响",
-            88, 50, 560, 22, UiTheme.FontRegular(9f), UiTheme.Muted);
+            88, 48, 600, 22, UiTheme.FontRegular(9f), UiTheme.Muted);
 
         _statusPill = new ModernPill();
         _statusPill.Tag = "StatusPill";
-        _statusPill.SetBounds(700, 20, 112, 26);
+        _statusPill.SetBounds(792, 16, 124, 30);
         _statusPill.Text = "○ 未遮罩";
         _statusPill.AccessibleName = "遮罩状态";
         Controls.Add(_statusPill);
@@ -1286,7 +1416,7 @@ public class ControlPanelForm : Form
         _primaryButton.Tag = "PrimaryAction";
         _primaryButton.Primary = true;
         _primaryButton.Font = UiTheme.FontBold(10.5f);
-        _primaryButton.SetBounds(700, 52, 196, 38);
+        _primaryButton.SetBounds(696, 52, 220, 40);
         _primaryButton.AccessibleName = "开始或停止遮罩";
         _primaryButton.Click += delegate
         {
@@ -1299,38 +1429,38 @@ public class ControlPanelForm : Form
 
     private void BuildMaskCard()
     {
-        ModernCard card = MakeCard(24, 100, 444, 150, "遮罩模式");
-        _segMaintenance = MakeSegment(card, "维护伪装", "maintenance", 18, 34, 100);
-        _segBlack = MakeSegment(card, "纯黑屏", "black", 126, 34, 100);
-        _segLockstyle = MakeSegment(card, "锁屏伪装", "lockstyle", 234, 34, 100);
-        _segImage = MakeSegment(card, "自定义图片", "image", 342, 34, 100);
+        ModernCard card = MakeCard(24, 104, 444, 150, "遮罩模式");
+        _segMaintenance = MakeSegment(card, "维护伪装", "maintenance", 18, 36, 96);
+        _segBlack = MakeSegment(card, "纯黑屏", "black", 122, 36, 96);
+        _segLockstyle = MakeSegment(card, "锁屏伪装", "lockstyle", 226, 36, 96);
+        _segImage = MakeSegment(card, "自定义图片", "image", 330, 36, 96);
 
-        ModernButton pick = MakeButton(card, "选择图片…", 18, 74, 104, 26);
+        ModernButton pick = MakeButton(card, "选择图片…", 18, 80, 112, 28);
         pick.Click += delegate { PrivacyEngine.PickImageFile(); RefreshFromEngine(); };
 
-        _imageLabel = MakeLabel(card, "（未选择图片）", 130, 77, 300, 20, UiTheme.FontRegular(8.5f), UiTheme.Muted);
+        _imageLabel = MakeLabel(card, "（未选择图片）", 136, 84, 300, 20, UiTheme.FontRegular(8.5f), UiTheme.Muted);
         _imageLabel.AutoEllipsis = true;
         MakeLabel(card, "选图后自动切到图片模式并保存，重启后保持。",
-            18, 108, 408, 16, UiTheme.FontRegular(8f), UiTheme.Muted);
+            18, 116, 408, 16, UiTheme.FontRegular(8f), UiTheme.Muted);
     }
 
     private void BuildTextCard()
     {
-        ModernCard card = MakeCard(24, 260, 444, 118, "自定义文字");
+        ModernCard card = MakeCard(24, 270, 444, 118, "自定义文字");
         _textInput = new ModernInput(true);
-        _textInput.SetBounds(18, 32, 408, 52);
+        _textInput.SetBounds(18, 32, 408, 54);
         _textInput.Box.Tag = "CustomText";
         _textInput.Box.AccessibleName = "自定义文字";
         _textInput.Box.TextChanged += TextChangedHandler;
         card.Controls.Add(_textInput);
 
         MakeLabel(card, "仅维护伪装 / 锁屏伪装显示；用 | 或回车分行；停止输入约半秒自动保存。",
-            18, 90, 408, 16, UiTheme.FontRegular(8f), UiTheme.Muted);
+            18, 94, 408, 16, UiTheme.FontRegular(8f), UiTheme.Muted);
     }
 
     private void BuildOptionsCard()
     {
-        ModernCard card = MakeCard(24, 388, 444, 160, "屏蔽与显示");
+        ModernCard card = MakeCard(24, 404, 444, 160, "屏蔽与显示");
         _blockMouse = MakeToggleRow(card, "屏蔽鼠标（AI 放行）", "BlockMouse", 18, 30, 152);
         _blockTouchpad = MakeToggleRow(card, "屏蔽触控板 / 手势", "BlockTouchpad", 18, 66, 152);
         _eatClicks = MakeToggleRow(card, "吞掉点击", "EatClicks", 18, 102, 152);
@@ -1348,16 +1478,16 @@ public class ControlPanelForm : Form
 
     private void BuildRemoteCard()
     {
-        ModernCard card = MakeCard(488, 100, 428, 144, "远程控制");
+        ModernCard card = MakeCard(488, 104, 428, 144, "远程控制");
         _remoteDetect = MakeToggleRow(card, "检测远程控制", "RemoteDetect", 18, 30, 180);
         _remoteHide = MakeToggleRow(card, "被控时自动收起遮罩", "RemoteHideOverlay", 18, 66, 180);
 
         _remoteStatus = MakeLabel(card, "", 18, 96, 392, 18, UiTheme.FontRegular(8f), UiTheme.Muted);
         _remoteStatus.AutoEllipsis = true;
 
-        ModernButton test = MakeButton(card, "立即检测一次", 18, 116, 108, 24);
+        ModernButton test = MakeButton(card, "立即检测一次", 18, 112, 116, 26);
         test.Click += delegate { PrivacyEngine.TestRemoteNow(); RefreshFromEngine(); };
-        MakeLabel(card, "结果写入日志", 132, 120, 200, 18, UiTheme.FontRegular(8f), UiTheme.Muted);
+        MakeLabel(card, "结果写入运行日志", 142, 116, 200, 18, UiTheme.FontRegular(8f), UiTheme.Muted);
     }
 
     private void BuildAuthCard()
@@ -1387,31 +1517,45 @@ public class ControlPanelForm : Form
 
     private void BuildToolsCard()
     {
-        ModernCard card = MakeCard(488, 434, 428, 114, "工具");
-        ModernButton log = MakeButton(card, "打开日志", 18, 30, 120, 28);
+        ModernCard card = MakeCard(488, 450, 428, 118, "工具");
+        ModernButton log = MakeButton(card, "打开日志", 18, 30, 188, 28);
         log.Click += delegate { PrivacyEngine.OpenPath(PrivacyEngine.LogPath); };
 
-        ModernButton dir = MakeButton(card, "打开程序目录", 146, 30, 120, 28);
+        ModernButton dir = MakeButton(card, "打开程序目录", 222, 30, 188, 28);
         dir.Click += delegate { PrivacyEngine.OpenPath(PrivacyEngine.AppDir); };
 
-        ModernButton refresh = MakeButton(card, "刷新状态", 18, 64, 120, 28);
+        ModernButton refresh = MakeButton(card, "刷新状态", 18, 66, 188, 28);
         refresh.Click += delegate { RefreshFromEngine(); };
 
-        ModernButton readme = MakeButton(card, "使用说明", 146, 64, 120, 28);
+        ModernButton readme = MakeButton(card, "使用说明", 222, 66, 188, 28);
         readme.Click += delegate { PrivacyEngine.OpenPath(Path.Combine(PrivacyEngine.AppDir, "README.md")); };
 
         MakeLabel(card, "日志文件：隐私屏日志.txt（最近的操作与异常都记在这里）",
-            18, 94, 392, 16, UiTheme.FontRegular(8f), UiTheme.Muted);
+            18, 100, 392, 16, UiTheme.FontRegular(8f), UiTheme.Muted);
     }
 
     private void BuildFooter()
     {
-        _footerHint = MakeLabel(this, "", 24, 560, 700, 20, UiTheme.FontRegular(8.5f), UiTheme.Muted);
-        MakeLabel(this, "v2 · 关闭窗口 = 收起到托盘；遮罩期间直接敲密码解锁（不用回车）",
-            24, 584, 640, 18, UiTheme.FontRegular(8f), UiTheme.Muted);
+        // 底部状态条：细分隔线 + 一行状态 + 一行提示，右侧放退出
+        Panel line = new Panel();
+        line.BackColor = UiTheme.Divider;
+        line.SetBounds(24, 578, 892, 1);
+        Controls.Add(line);
 
-        ModernButton exit = MakeButton(this, "退出程序", 776, 558, 140, 30);
-        exit.Click += delegate { PrivacyEngine.ExitApplication(); };
+        _footerHint = MakeLabel(this, "", 24, 586, 712, 20, UiTheme.FontRegular(8.5f), UiTheme.Muted);
+        MakeLabel(this, "关闭窗口 = 收起到托盘；遮罩期间直接敲密码解锁（不用回车）",
+            24, 608, 640, 18, UiTheme.FontRegular(8f), UiTheme.Muted);
+
+        ModernButton exit = MakeButton(this, "退出程序", 776, 584, 140, 32);
+        exit.Tag = "ExitButton";
+        exit.Danger = true;
+        exit.Click += delegate
+        {
+            if (MessageBox.Show(this,
+                "退出后遮罩与输入屏蔽都会解除；正在运行的 AI 调试不受影响。\r\n\r\n确定退出隐私屏吗？",
+                "退出隐私屏", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            PrivacyEngine.ExitApplication();
+        };
     }
 
     // 从引擎拉取当前值填回控件。_loading 期间不触发业务逻辑，避免自己改自己。
@@ -3362,18 +3506,8 @@ public static class PrivacyEngine
 
     private static Icon MakeIcon()
     {
-        using (Bitmap bmp = new Bitmap(32, 32))
-        {
-            using (Graphics g = Graphics.FromImage(bmp))
-            {
-                g.Clear(Color.Transparent);
-                g.FillEllipse(Brushes.SteelBlue, 2, 2, 28, 28);
-                g.FillEllipse(Brushes.WhiteSmoke, 10, 10, 12, 12);
-            }
-            IntPtr h = bmp.GetHicon();
-            try { return (Icon)Icon.FromHandle(h).Clone(); }   // Clone 后与原 HICON 脱钩
-            finally { Native.DestroyIcon(h); }                  // 否则每次启动漏一个图标句柄
-        }
+        // 托盘图标与窗口图标共用同一个品牌标记（圆角方块 + 白色锁形）
+        return UiIcon.CreateTrayIcon();
     }
 
     /// <summary>注册热键；成功（且真正注册到系统）返回 true。</summary>

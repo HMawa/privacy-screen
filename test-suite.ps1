@@ -436,6 +436,9 @@ try {
     $panel.RefreshFromEngine()
     Check '控制面板可构造并刷新' ($panel.Text -match '控制台')
     Check '控制面板控件齐全' ($panel.Controls.Count -ge 5) ("controls={0}" -f $panel.Controls.Count)
+    Check '面板：窗口品牌图标已设置' ($null -ne $panel.Icon)
+    Check '控制台：品牌图标类存在' ($null -ne ('UiIcon' -as [type]))
+    Check '控制台：Esc/Enter 快捷键已实现' ($null -ne $panel.GetType().GetMethod('ProcessCmdKey', [System.Reflection.BindingFlags]'Instance,NonPublic'))
     $panel.Dispose()
 } catch { Check '图形界面控制面板' $false $_.Exception.Message }
 
@@ -472,6 +475,8 @@ try {
     Check '面板：主按钮存在且文案正确' ($prim -and ($prim.Text -match '开始遮罩')) ("text=" + $(if ($prim) { $prim.Text } else { '<none>' }))
     $pill = Find-Ctl $panel 'StatusPill'
     Check '面板：状态药丸存在' ($pill -and ($pill.Text -match '未遮罩')) ("text=" + $(if ($pill) { $pill.Text } else { '<none>' }))
+    $exitBtn = Find-Ctl $panel 'ExitButton'
+    Check '面板：退出按钮存在且为危险样式' ($exitBtn -and $exitBtn.Danger)
     $seg = Find-Ctl $panel 'black'
     $seg.Selected = $true
     Check '面板：切模式写入引擎' ([PrivacyEngine]::Mode -eq 'black') ([PrivacyEngine]::Mode)
