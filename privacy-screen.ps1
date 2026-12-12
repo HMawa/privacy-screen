@@ -790,338 +790,166 @@ public static class UiDraw
     }
 }
 
-public class ModernCard : Panel
-{
-    public int Radius = 12;
-
-    public ModernCard()
+    // 安全外观：全部交给 WinForms 原生绘制（纯标准控件），规避 150% 缩放下自绘窗口的重影问题。
+    // 公开成员与旧版自绘控件保持一致，控制台代码无需改动。
+    public class ModernCard : Panel
     {
-        DoubleBuffered = true;
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
-                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        BackColor = UiTheme.Bg;
+        public ModernCard()
+        {
+            BackColor = UiTheme.Card;
+            BorderStyle = BorderStyle.FixedSingle;
+        }
     }
 
-    protected override void OnPaint(PaintEventArgs e)
+    public class ModernButton : Button
     {
-        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        float sc = DeviceDpi / 96f;
-        int radius = Math.Max(4, (int)(Radius * sc));
-        Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
-        UiDraw.FillRound(e.Graphics, r, radius, UiTheme.Card);
-        UiDraw.FillGradientRound(e.Graphics, r, radius, Color.FromArgb(14, 255, 255, 255), Color.FromArgb(4, 255, 255, 255));
-        UiDraw.StrokeRound(e.Graphics, r, radius, UiTheme.CardBorder, 1f);
-        using (Pen hp = new Pen(Color.FromArgb(24, 255, 255, 255), 1f))
-            e.Graphics.DrawLine(hp, r.X + (int)(14 * sc), r.Y + 1, r.Right - (int)(15 * sc), r.Y + 1);
-        // 标题前的白色短竖条：随 DPI 缩放，避免 150% 下贴边
-        int bx = (int)(19 * sc), by = (int)(12 * sc);
-        int bw = Math.Max(2, (int)(3 * sc)), bh = (int)(12 * sc);
-        UiDraw.FillRound(e.Graphics, new Rectangle(bx, by, bw, bh), Math.Max(1, (int)(1 * sc)), Color.FromArgb(150, 255, 255, 255));
-    }
-}
+        private bool _primary;
+        private bool _danger;
+        public bool Primary { get { return _primary; } set { _primary = value; ApplyLook(); } }
+        public bool Danger { get { return _danger; } set { _danger = value; ApplyLook(); } }
 
-public class ModernButton : Button
-{
-    public bool Primary;
-    public bool Danger;
-    private bool _hover;
-    private bool _pressed;
-
-    public ModernButton()
-    {
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
-                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        FlatStyle = FlatStyle.Flat;
-        FlatAppearance.BorderSize = 0;
-        BackColor = UiTheme.Card;
-        ForeColor = UiTheme.Text;
-        Cursor = Cursors.Hand;
-        TabStop = true;
-    }
-
-    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { _hover = false; _pressed = false; Invalidate(); base.OnMouseLeave(e); }
-    protected override void OnMouseDown(MouseEventArgs e) { _pressed = true; Invalidate(); base.OnMouseDown(e); }
-    protected override void OnMouseUp(MouseEventArgs e) { _pressed = false; Invalidate(); base.OnMouseUp(e); }
-    protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
-    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
-    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
-        Color fill, border, text;
-        if (!Enabled)
+        public ModernButton()
         {
-            fill = Color.FromArgb(6, 255, 255, 255);
-            border = Color.FromArgb(10, 255, 255, 255);
-            text = UiTheme.Faint;
+            FlatStyle = FlatStyle.Flat;
+            UseVisualStyleBackColor = false;
+            FlatAppearance.BorderSize = 1;
+            FlatAppearance.BorderColor = Color.FromArgb(56, 62, 72);
+            Cursor = Cursors.Hand;
+            Font = UiTheme.FontRegular(9f);
+            BackColor = UiTheme.Card;
+            ForeColor = UiTheme.Text;
         }
-        else if (Primary && Danger)
-        {
-            fill = Color.FromArgb(_pressed ? 86 : (_hover ? 66 : 44), UiTheme.Off);
-            border = Color.FromArgb(_hover ? 190 : 130, UiTheme.Off);
-            text = Color.FromArgb(255, 214, 214);
-        }
-        else if (Primary)
-        {
-            fill = Color.FromArgb(_pressed ? 84 : (_hover ? 62 : 44), UiTheme.On);
-            border = Color.FromArgb(_hover ? 200 : 140, UiTheme.On);
-            text = Color.FromArgb(186, 255, 226);
-        }
-        else if (Danger)
-        {
-            fill = Color.FromArgb(_hover ? 26 : 16, UiTheme.Off);
-            border = Color.FromArgb(_hover ? 120 : 78, UiTheme.Off);
-            text = Color.FromArgb(240, 170, 170);
-        }
-        else
-        {
-            fill = Color.FromArgb(_pressed ? 22 : (_hover ? 14 : 8), 255, 255, 255);
-            border = Color.FromArgb(_hover ? 30 : 18, 255, 255, 255);
-            text = UiTheme.Text;
-        }
-        UiDraw.FillRound(e.Graphics, r, 8, fill);
-        UiDraw.StrokeRound(e.Graphics, r, 8, border, 1f);
-        using (Pen hp = new Pen(Color.FromArgb(26, 255, 255, 255), 1f))
-            e.Graphics.DrawLine(hp, r.X + 10, r.Y + 1, r.Right - 11, r.Y + 1);
 
-        TextRenderer.DrawText(e.Graphics, Text, Font, r,
-            text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-        if (Focused && ShowFocusCues)
+        private void ApplyLook()
         {
-            Rectangle fr = r;
-            fr.Inflate(-5, -5);
-            ControlPaint.DrawFocusRectangle(e.Graphics, fr, text, fill);
-        }
-    }
-}
-
-public class ModernToggle : Control
-{
-    private bool _checked;
-    private bool _hover;
-
-    public event EventHandler CheckedChanged;
-
-    public bool Checked
-    {
-        get { return _checked; }
-        set
-        {
-            if (_checked == value) return;
-            _checked = value;
+            if (_danger)
+            {
+                BackColor = Color.FromArgb(64, 26, 28);
+                ForeColor = Color.FromArgb(255, 205, 205);
+                FlatAppearance.BorderColor = Color.FromArgb(120, 238, 122, 122);
+            }
+            else if (_primary)
+            {
+                BackColor = Color.FromArgb(26, 54, 42);
+                ForeColor = Color.FromArgb(208, 255, 226);
+                FlatAppearance.BorderColor = Color.FromArgb(120, UiTheme.Success);
+            }
+            else
+            {
+                BackColor = UiTheme.Card;
+                ForeColor = UiTheme.Text;
+                FlatAppearance.BorderColor = Color.FromArgb(56, 62, 72);
+            }
             Invalidate();
-            if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty);
         }
     }
 
-    public ModernToggle()
+    public class ModernToggle : CheckBox
     {
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
-                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
-        BackColor = UiTheme.Card;
-        Size = new Size(44, 22);
-        Cursor = Cursors.Hand;
-        TabStop = true;
-        AccessibleRole = AccessibleRole.CheckButton;
-    }
-
-    protected override void OnClick(EventArgs e)
-    {
-        if (Enabled) Checked = !Checked;
-        base.OnClick(e);
-    }
-
-    protected override void OnKeyDown(KeyEventArgs e)
-    {
-        if (Enabled && e.KeyCode == Keys.Space) { Checked = !Checked; e.Handled = true; }
-        base.OnKeyDown(e);
-    }
-
-    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
-    protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
-    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
-    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        int h = Math.Max(18, Height);
-        int trackH = h - 2;
-        Rectangle track = new Rectangle(1, 1, Math.Max(28, Width - 2), trackH);
-        int tr = trackH / 2;
-
-        // 轨道：开启时绿色实心（状态色），关闭时半透明白色玻璃
-        if (!Enabled)
+        public ModernToggle()
         {
-            UiDraw.FillRound(e.Graphics, track, tr, Color.FromArgb(24, 255, 255, 255));
-        }
-        else if (_checked)
-        {
-            UiDraw.FillRound(e.Graphics, track, tr, UiTheme.On);
-            UiDraw.SoftEdge(e.Graphics, track, tr, UiTheme.On, _hover ? 90 : 55);
-        }
-        else
-        {
-            UiDraw.FillRound(e.Graphics, track, tr, Color.FromArgb(_hover ? 20 : 14, 255, 255, 255));
-            UiDraw.StrokeRound(e.Graphics, track, tr, Color.FromArgb(_hover ? 26 : 18, 255, 255, 255), 1f);
-        }
-
-        int knob = Math.Max(10, trackH - 6);
-        int kx = _checked ? track.Right - knob - 3 : track.X + 3;
-        Rectangle knobRect = new Rectangle(kx, track.Y + 3, knob, knob);
-        Color knobColor = !Enabled ? Color.FromArgb(118, 124, 136) : Color.White;
-        using (SolidBrush sh = new SolidBrush(Color.FromArgb(45, 0, 0, 0)))
-            e.Graphics.FillEllipse(sh, new Rectangle(knobRect.X, knobRect.Y + 1, knobRect.Width, knobRect.Height));
-        using (SolidBrush b = new SolidBrush(knobColor))
-            e.Graphics.FillEllipse(b, knobRect);
-
-        if (Focused && ShowFocusCues)
-        {
-            Rectangle fr = track;
-            fr.Inflate(2, 2);
-            ControlPaint.DrawFocusRectangle(e.Graphics, fr, UiTheme.Text, BackColor);
-        }
-    }
-}
-
-public class ModernSegment : Control
-{
-    private static readonly Font SelectedFont = UiTheme.FontBold(9.5f);
-
-    private bool _selected;
-    private bool _hover;
-
-    public string Value = "";
-    public event EventHandler SelectedChanged;
-
-    public bool Selected
-    {
-        get { return _selected; }
-        set
-        {
-            if (_selected == value) return;
-            _selected = value;
-            Invalidate();
-            if (SelectedChanged != null) SelectedChanged(this, EventArgs.Empty);
+            AutoSize = false;
+            Size = new Size(44, 22);
+            Appearance = Appearance.Normal;
+            BackColor = UiTheme.Card;
+            ForeColor = UiTheme.Text;
+            Cursor = Cursors.Hand;
         }
     }
 
-    public ModernSegment()
+    public class ModernSegment : Button
     {
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
-                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
-        BackColor = UiTheme.Card;
-        Cursor = Cursors.Hand;
-        TabStop = true;
-        Height = 32;
-        AccessibleRole = AccessibleRole.RadioButton;
-    }
+        public string Value = "";
+        public event EventHandler SelectedChanged;
+        private bool _selected;
+        public bool Selected
+        {
+            get { return _selected; }
+            set
+            {
+                if (_selected == value) return;
+                _selected = value;
+                if (value)
+                {
+                    BackColor = Color.FromArgb(36, 64, 52);
+                    ForeColor = Color.FromArgb(198, 255, 222);
+                    Font = UiTheme.FontBold(9.5f);
+                }
+                else
+                {
+                    BackColor = UiTheme.Card;
+                    ForeColor = UiTheme.Muted;
+                    Font = UiTheme.FontRegular(9.5f);
+                }
+                Invalidate();
+                if (SelectedChanged != null) SelectedChanged(this, EventArgs.Empty);
+            }
+        }
 
-    protected override void OnClick(EventArgs e)
-    {
-        if (!Selected) Selected = true;
-        base.OnClick(e);
-    }
+        public ModernSegment()
+        {
+            FlatStyle = FlatStyle.Flat;
+            UseVisualStyleBackColor = false;
+            FlatAppearance.BorderSize = 1;
+            FlatAppearance.BorderColor = Color.FromArgb(56, 62, 72);
+            Cursor = Cursors.Hand;
+            BackColor = UiTheme.Card;
+            ForeColor = UiTheme.Muted;
+            Font = UiTheme.FontRegular(9.5f);
+            AccessibleRole = AccessibleRole.RadioButton;
+        }
 
-    protected override void OnKeyDown(KeyEventArgs e)
-    {
-        if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter)
+        protected override void OnClick(EventArgs e)
         {
             if (!Selected) Selected = true;
-            e.Handled = true;
+            base.OnClick(e);
         }
-        base.OnKeyDown(e);
     }
 
-    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
-    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
-    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
-
-    protected override void OnPaint(PaintEventArgs e)
+    public class ModernInput : Panel
     {
-        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
-        Color fill, border, text;
-        if (_selected)
+        private readonly bool _multiline;
+        public TextBox Box { get; private set; }
+
+        public ModernInput(bool multiline)
         {
-            fill = Color.FromArgb(18, 255, 255, 255);
-            border = Color.FromArgb(30, 255, 255, 255);
-            text = UiTheme.Text;
+            _multiline = multiline;
+            BackColor = UiTheme.InputBg;
+            BorderStyle = BorderStyle.FixedSingle;
+            Box = new TextBox();
+            Box.BorderStyle = BorderStyle.None;
+            Box.BackColor = UiTheme.InputBg;
+            Box.ForeColor = UiTheme.Text;
+            Box.Font = UiTheme.FontRegular(9.5f);
+            Box.Multiline = multiline;
+            if (multiline) { Box.ScrollBars = ScrollBars.None; Box.AcceptsReturn = true; }
+            else { Box.MaxLength = 64; }
+            Controls.Add(Box);
         }
-        else
+
+        protected override void OnSizeChanged(EventArgs e)
         {
-            fill = Color.FromArgb(_hover ? 10 : 6, 255, 255, 255);
-            border = Color.FromArgb(_hover ? 16 : 10, 255, 255, 255);
-            text = UiTheme.Muted;
+            base.OnSizeChanged(e);
+            LayoutBox();
         }
-        UiDraw.FillRound(e.Graphics, r, 8, fill);
-        UiDraw.StrokeRound(e.Graphics, r, 8, border, 1f);
-        TextRenderer.DrawText(e.Graphics, Text, _selected ? SelectedFont : Font, r, text,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-    }
-}
 
-public class ModernInput : Panel
-{
-    public TextBox Box;
-    private bool _focused;
-    private bool _multiline;
-
-    public ModernInput(bool multiline)
-    {
-        _multiline = multiline;
-        DoubleBuffered = true;
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
-                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        BackColor = UiTheme.Card;
-
-        Box = new TextBox();
-        Box.BorderStyle = BorderStyle.None;
-        Box.BackColor = UiTheme.InputBg;
-        Box.ForeColor = UiTheme.Text;
-        Box.Multiline = multiline;
-        if (multiline)
+        protected override void OnHandleCreated(EventArgs e)
         {
-            // 隐藏系统浅色滚动条（深色主题下太扎眼）；滚轮与光标仍可滚动
-            Box.ScrollBars = ScrollBars.None;
-            Box.AcceptsReturn = true;
+            base.OnHandleCreated(e);
+            LayoutBox();
         }
-        Box.GotFocus += delegate { _focused = true; Invalidate(); };
-        Box.LostFocus += delegate { _focused = false; Invalidate(); };
-        Controls.Add(Box);
-        LayoutBox();
+
+        private void LayoutBox()
+        {
+            if (Box == null) return;
+            int padX = 6;
+            int padY = _multiline ? 5 : 4;
+            int w = Math.Max(12, Width - padX * 2 - 2);
+            int h = _multiline ? Math.Max(12, Height - padY * 2 - 2) : 22;
+            Box.SetBounds(padX, padY, w, h);
+        }
     }
 
-    private void LayoutBox()
-    {
-        int padX = 10;
-        int padY = _multiline ? 8 : 6;
-        Box.SetBounds(padX, padY, Math.Max(10, Width - padX * 2), Math.Max(10, Height - padY * 2));
-    }
-
-    protected override void OnResize(EventArgs e)
-    {
-        base.OnResize(e);
-        LayoutBox();
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
-        UiDraw.FillRound(e.Graphics, r, 8, UiTheme.InputBg);
-        UiDraw.StrokeRound(e.Graphics, r, 8,
-            _focused ? Color.FromArgb(44, 255, 255, 255) : Color.FromArgb(12, 255, 255, 255), 1f);
-    }
-}
-
-// 品牌标志：玻璃底座 + 屏幕外框 + 绿色遮罩条。
-// 用于窗口图标、托盘图标和标题角标，三处共用同一套比例，保证缩放后仍能辨认。
 public static class UiIcon
 {
     public static Bitmap MakeMark(int size)
@@ -1176,68 +1004,50 @@ public static class UiIcon
     }
 }
 
-public class ModernBadge : Control
-{
-    public string Glyph = "";
-
-    public ModernBadge()
+    public class ModernBadge : PictureBox
     {
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
-                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        BackColor = UiTheme.Bg;
-        Size = new Size(46, 46);
+        public ModernBadge()
+        {
+            SizeMode = PictureBoxSizeMode.Zoom;
+            BackColor = UiTheme.Bg;
+            Image = UiIcon.MakeMark(96);
+        }
     }
 
-    protected override void OnPaint(PaintEventArgs e)
+    public class ModernPill : Label
     {
-        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        float s = Math.Min(Width, Height);
-        Rectangle tile = new Rectangle(1, 1, (int)(s - 2), (int)(s - 2));
-        int radius = (int)Math.Max(3f, s * 0.27f);
-        UiDraw.SoftEdge(e.Graphics, tile, radius, UiTheme.On, 22);
-        UiDraw.FillRound(e.Graphics, tile, radius, Color.FromArgb(34, 38, 46));
-        UiDraw.FillGradientRound(e.Graphics, tile, radius,
-            Color.FromArgb(30, 255, 255, 255), Color.FromArgb(6, 255, 255, 255));
-        UiDraw.StrokeRound(e.Graphics, tile, radius, Color.FromArgb(52, 255, 255, 255), 1f);
+        private Color _fill = Color.FromArgb(26, UiTheme.Off);
+        private Color _text = UiTheme.Text;
+        private Color _border = Color.FromArgb(56, 62, 72);
+        public Color Fill { get { return _fill; } set { _fill = value; ApplyLook(); } }
+        public Color TextColor { get { return _text; } set { _text = value; ApplyLook(); } }
+        public Color BorderColor { get { return _border; } set { _border = value; } }
 
-        float k = s;
-        Rectangle scr = new Rectangle((int)(k * 0.29f), (int)(k * 0.26f), (int)(k * 0.42f), (int)(k * 0.33f));
-        int sr = (int)Math.Max(2f, k * 0.08f);
-        UiDraw.StrokeRound(e.Graphics, scr, sr, Color.FromArgb(236, 255, 255, 255), Math.Max(1.4f, k * 0.045f));
-        int bh = (int)Math.Max(2f, k * 0.13f);
-        Rectangle bar = new Rectangle(scr.X - (int)(k * 0.05f), scr.Y + scr.Height / 2 - bh / 2,
-            scr.Width + (int)(k * 0.1f), bh);
-        UiDraw.FillRound(e.Graphics, bar, bh / 2, UiTheme.On);
+        public ModernPill()
+        {
+            AutoSize = false;
+            TextAlign = ContentAlignment.MiddleCenter;
+            BorderStyle = BorderStyle.FixedSingle;
+            Font = UiTheme.FontBold(9f);
+            ApplyLook();
+        }
+
+        private void ApplyLook()
+        {
+            BackColor = Blend(_fill, UiTheme.Bg);
+            ForeColor = Blend(_text, UiTheme.Bg);
+        }
+
+        private static Color Blend(Color c, Color bg)
+        {
+            if (c.A >= 255) return Color.FromArgb(255, c.R, c.G, c.B);
+            float a = c.A / 255f;
+            return Color.FromArgb(255,
+                (int)(c.R * a + bg.R * (1 - a)),
+                (int)(c.G * a + bg.G * (1 - a)),
+                (int)(c.B * a + bg.B * (1 - a)));
+        }
     }
-}
-
-public class ModernPill : Control
-{
-    public Color Fill = Color.FromArgb(26, 231, 93, 93);
-    public Color TextColor = UiTheme.Muted;
-    public Color BorderColor = Color.FromArgb(70, 255, 255, 255);
-
-    public ModernPill()
-    {
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
-                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        BackColor = UiTheme.Bg;
-        Size = new Size(124, 30);
-        Font = UiTheme.FontBold(9f);
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
-        UiDraw.FillRound(e.Graphics, r, Height / 2, Fill);
-        UiDraw.StrokeRound(e.Graphics, r, Height / 2, BorderColor, 1f);
-        using (Pen hp = new Pen(Color.FromArgb(22, 255, 255, 255), 1f))
-            e.Graphics.DrawLine(hp, r.X + 16, r.Y + 1, r.Right - 17, r.Y + 1);
-        TextRenderer.DrawText(e.Graphics, Text, Font, r, TextColor,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-    }
-}
 
 public class ControlPanelForm : Form
 {
@@ -1390,9 +1200,6 @@ public class ControlPanelForm : Form
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        DrawAmbientGlow(e.Graphics, new Rectangle(-140, -180, 640, 440), ClientRectangle, UiTheme.On, 16);
-        DrawAmbientGlow(e.Graphics, new Rectangle(540, 380, 560, 420), ClientRectangle, UiTheme.Off, 12);
     }
 
     private static void DrawAmbientGlow(Graphics g, Rectangle glow, Rectangle full, Color color, int alpha)
