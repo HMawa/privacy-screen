@@ -2083,7 +2083,7 @@ public static class PrivacyEngine
                 if (_touchpadDisabled)
                 {
                     if (Touchpad.UseDeviceMode && Touchpad.DeviceModeConfigured()) Touchpad.DeviceEnableFast();
-                    else Touchpad.Restore();
+                    if (!Touchpad.UseDeviceMode || _touchpadRegistryFallback) Touchpad.Restore();
                 }
                 int spins = 0;
                 while (IsDeviceWorkerBusy() && spins++ < 30) Thread.Sleep(50);   // 最多 1.5s
@@ -2580,6 +2580,7 @@ public static class PrivacyEngine
     // 否则关掉"屏蔽触控板"后 Hide() 会跳过恢复，触控板一直死到进程退出。
     private static volatile bool _touchpadTaken;      // 本进程发起过禁用（含在途）
     private static volatile bool _touchpadDisabled;   // 禁用确实落地（决定是否调用 Restore）
+    private static volatile bool _touchpadRegistryFallback;   // 设备级失败后回退到了注册表开关，恢复时要一并还原
 
     /// <summary>Hide/退出时是否需要恢复触控板（本进程确实动过）。</summary>
     public static bool NeedsTouchpadRestore()
@@ -2631,24 +2632,29 @@ public static class PrivacyEngine
                 if (!_touchpadTaken) return;
                 if (_touchpadDisabled)
                 {
-                    if (!Touchpad.UseDeviceMode || !Touchpad.DeviceModeConfigured())
+                    bool deviceMode = Touchpad.UseDeviceMode && Touchpad.DeviceModeConfigured();
+                    if (deviceMode)
                     {
-                        Touchpad.Restore();
+                        if (Touchpad.DeviceEnable()) Log("触控板设备已恢复可用。");
+                        else Log("触控板设备恢复未确认成功，请运行 恢复触控板.cmd。");
                     }
-                    else if (Touchpad.DeviceEnable()) Log("触控板设备已恢复可用。");
-                    else Log("触控板设备恢复未确认成功，请运行 恢复触控板.cmd。");
+                    // 设备级失败过、或本来就是注册表模式：把注册表开关/手势也还原
+                    if (!deviceMode || _touchpadRegistryFallback) Touchpad.Restore();
                 }
                 _touchpadDisabled = false;
+                _touchpadRegistryFallback = false;
                 _touchpadTaken = false;
                 return;
             }
 
             bool disabled = false;
+            bool registryFallback = false;
             if (!Touchpad.UseDeviceMode || !Touchpad.DeviceModeConfigured())
             {
                 if (Touchpad.Available && Touchpad.Disable())
                 {
                     disabled = true;
+                    registryFallback = true;
                     Log("触控板总开关已关闭（注册表方式，对三指手势可能无效）。");
                 }
             }
@@ -2667,11 +2673,16 @@ public static class PrivacyEngine
                     if (Touchpad.Disable())
                     {
                         disabled = true;
+                        registryFallback = true;
                         Log("已回退：注册表开关已关闭触控板。");
                     }
                 }
             }
-            if (disabled) _touchpadDisabled = true;
+            if (disabled)
+            {
+                _touchpadDisabled = true;
+                _touchpadRegistryFallback = registryFallback;
+            }
         }
         catch (Exception ex) { Log("触控板设备操作异常：" + ex.Message); }
     }
