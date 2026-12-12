@@ -1070,12 +1070,18 @@ public class ControlPanelForm : Form
     private ModernToggle _screenOff;
     private ModernToggle _remoteDetect;
     private ModernToggle _remoteHide;
+    private ModernToggle _closeToTray;
 
     private Label _pwdLabel;
     private ModernButton _clearPwdButton;
     private ModernInput _hotkeyInput;
     private Label _remoteStatus;
     private Label _footerHint;
+
+    private Panel _logDrawer;
+    private TextBox _logBox;
+    private System.Windows.Forms.Timer _logTimer;
+    private long _logPos;
 
     private System.Windows.Forms.Timer _statusTimer;
     private System.Windows.Forms.Timer _textSaveTimer;
@@ -1110,6 +1116,7 @@ public class ControlPanelForm : Form
         BuildAuthCard();
         BuildToolsCard();
         BuildFooter();
+        BuildLogDrawer();
 
         _statusTimer = new System.Windows.Forms.Timer();
         _statusTimer.Interval = 1000;
@@ -1172,8 +1179,16 @@ public class ControlPanelForm : Form
         if (e.CloseReason == CloseReason.UserClosing && !PrivacyEngine.IsShuttingDown)
         {
             e.Cancel = true;
-            Hide();
-            PrivacyEngine.ShowTrayHint();
+            if (PrivacyEngine.CloseToTray)
+            {
+                Hide();
+                PrivacyEngine.ShowTrayHint();
+            }
+            else
+            {
+                // 关窗即退出：等 OnFormClosing 返回再走正常退出流程，避免在关闭事件里重入
+                BeginInvoke(new Action(delegate { PrivacyEngine.ExitApplication(); }));
+            }
             return;
         }
         base.OnFormClosing(e);
@@ -1411,21 +1426,118 @@ public class ControlPanelForm : Form
 
     private void BuildToolsCard()
     {
-        ModernCard card = MakeCard(488, 450, 428, 118, "工具");
-        ModernButton log = MakeButton(card, "打开日志", 18, 30, 188, 28);
-        log.Click += delegate { PrivacyEngine.OpenPath(PrivacyEngine.LogPath); };
+        ModernCard card = MakeCard(488, 444, 428, 124, "工具");
 
-        ModernButton dir = MakeButton(card, "打开程序目录", 222, 30, 188, 28);
+        ModernButton dir = MakeButton(card, "打开程序目录", 18, 28, 188, 26);
         dir.Click += delegate { PrivacyEngine.OpenPath(PrivacyEngine.AppDir); };
 
-        ModernButton refresh = MakeButton(card, "刷新状态", 18, 66, 188, 28);
+        ModernButton refresh = MakeButton(card, "刷新状态", 222, 28, 188, 26);
         refresh.Click += delegate { RefreshFromEngine(); };
 
-        ModernButton readme = MakeButton(card, "使用说明", 222, 66, 188, 28);
+        ModernButton readme = MakeButton(card, "使用说明", 18, 60, 188, 26);
         readme.Click += delegate { PrivacyEngine.OpenPath(Path.Combine(PrivacyEngine.AppDir, "README.md")); };
 
-        MakeLabel(card, "日志文件：隐私屏日志.txt（最近的操作与异常都记在这里）",
-            18, 100, 392, 16, UiTheme.FontRegular(8f), UiTheme.Muted);
+        ModernButton logs = MakeButton(card, "查看运行日志", 222, 60, 188, 26);
+        logs.Click += delegate { SetLogsOpen(true); };
+
+        _closeToTray = MakeToggleRow(card, "关闭窗口时收起到托盘（不退出）", "CloseToTray", 18, 94, 372);
+        _tips.SetToolTip(_closeToTray, "开：点窗口右上角关闭只收起，程序继续在托盘后台运行；关：点关闭直接退出（先恢复输入与触控板）。");
+    }
+
+    // ---------- 运行日志抽屉：把原来 cmd 窗口里的输出搬进控制台 ----------
+
+    private void BuildLogDrawer()
+    {
+        _logDrawer = new Panel();
+        _logDrawer.Tag = "LogDrawer";
+        _logDrawer.SetBounds(24, 100, 892, 464);
+        _logDrawer.BackColor = UiTheme.Bg;
+
+        _logBox = new TextBox();
+        _logBox.Multiline = true;
+        _logBox.ReadOnly = true;
+        _logBox.ScrollBars = ScrollBars.Both;
+        _logBox.WordWrap = false;
+        _logBox.TabStop = false;
+        _logBox.BorderStyle = BorderStyle.FixedSingle;
+        _logBox.BackColor = Color.FromArgb(16, 18, 22);
+        _logBox.ForeColor = Color.FromArgb(198, 204, 212);
+        _logBox.Font = new Font("Consolas", 8.5f);
+        _logBox.SetBounds(0, 0, 888, 418);
+        _logBox.AccessibleName = "运行日志";
+        _logDrawer.Controls.Add(_logBox);
+
+        MakeLabel(_logDrawer, "日志来自 隐私屏日志.txt：最近的操作与异常都记在这里。",
+            4, 424, 560, 20, UiTheme.FontRegular(8f), UiTheme.Muted);
+
+        ModernButton back = MakeButton(_logDrawer, "返回设置", 738, 422, 150, 30);
+        back.Click += delegate { SetLogsOpen(false); };
+
+        _logDrawer.Visible = false;
+        Controls.Add(_logDrawer);
+        _logDrawer.BringToFront();
+
+        _logTimer = new System.Windows.Forms.Timer();
+        _logTimer.Interval = 1000;
+        _logTimer.Tick += delegate { if (_logDrawer.Visible) AppendNewLog(); };
+    }
+
+    private void SetLogsOpen(bool open)
+    {
+        _logDrawer.Visible = open;
+        if (open)
+        {
+            ReloadLogTail();
+            _logTimer.Start();
+        }
+        else _logTimer.Stop();
+    }
+
+    private void ReloadLogTail()
+    {
+        _logBox.Text = "";
+        _logPos = 0;
+        try
+        {
+            string path = PrivacyEngine.LogPath;
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                _logBox.Text = "（日志文件尚未创建，发生第一条操作后会出现在这里）";
+                return;
+            }
+            using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                _logPos = fs.Length;
+                long start = Math.Max(0, fs.Length - 60000);
+                fs.Seek(start, SeekOrigin.Begin);
+                using (StreamReader sr = new StreamReader(fs, Encoding.UTF8))
+                    _logBox.Text = sr.ReadToEnd();
+            }
+            _logBox.SelectionStart = _logBox.Text.Length;
+            _logBox.ScrollToCaret();
+        }
+        catch (Exception ex) { _logBox.Text = "（读取日志失败：" + ex.Message + "）"; }
+    }
+
+    private void AppendNewLog()
+    {
+        try
+        {
+            string path = PrivacyEngine.LogPath;
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+            using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                if (fs.Length < _logPos) { ReloadLogTail(); return; }
+                if (fs.Length == _logPos) return;
+                fs.Seek(_logPos, SeekOrigin.Begin);
+                using (StreamReader sr = new StreamReader(fs, Encoding.UTF8))
+                    _logBox.AppendText(sr.ReadToEnd());
+                _logPos = fs.Length;
+            }
+            _logBox.SelectionStart = _logBox.Text.Length;
+            _logBox.ScrollToCaret();
+        }
+        catch { }
     }
 
     private void BuildFooter()
@@ -1437,7 +1549,7 @@ public class ControlPanelForm : Form
         Controls.Add(line);
 
         _footerHint = MakeLabel(this, "", 24, 586, 712, 20, UiTheme.FontRegular(8.5f), UiTheme.Muted);
-        MakeLabel(this, "关闭窗口 = 收起到托盘；遮罩期间直接敲密码解锁（不用回车）",
+        MakeLabel(this, "关闭窗口行为在『工具』卡片里；遮罩期间直接敲密码解锁（不用回车）",
             24, 608, 640, 18, UiTheme.FontRegular(8f), UiTheme.Muted);
 
         ModernButton exit = MakeButton(this, "退出程序", 776, 584, 140, 32);
@@ -1475,6 +1587,7 @@ public class ControlPanelForm : Form
             _screenOff.Checked = PrivacyEngine.ScreenOff;
             _remoteDetect.Checked = PrivacyEngine.RemoteDetect;
             _remoteHide.Checked = PrivacyEngine.RemoteHideOverlay;
+            _closeToTray.Checked = PrivacyEngine.CloseToTray;
 
             if (!_hotkeyInput.Box.Focused) _hotkeyInput.Box.Text = PrivacyEngine.Hotkey;
 
@@ -1591,6 +1704,7 @@ public class ControlPanelForm : Form
         else if (key == "ScreenOff") ok = PrivacyEngine.SetScreenOff(v);
         else if (key == "RemoteDetect") ok = PrivacyEngine.SetRemoteDetect(v);
         else if (key == "RemoteHideOverlay") ok = PrivacyEngine.SetRemoteHideOverlay(v);
+        else if (key == "CloseToTray") ok = PrivacyEngine.SetCloseToTray(v);
         if (!ok) { RefreshFromEngine(); return; }
         RefreshStatusText();
     }
@@ -2115,6 +2229,9 @@ public static class PrivacyEngine
     public static string RemoteStatusText = "尚未检测";
     private static bool _shuttingDown = false;
     public static bool IsShuttingDown { get { return _shuttingDown; } }
+
+    // 关闭窗口时：true = 收起到托盘继续后台运行；false = 直接退出程序。
+    public static bool CloseToTray = true;
     private static bool _remoteForced = false;
     private static bool _hiddenByRemote = false;
     private static int _inactiveStreak = 0;
@@ -3135,6 +3252,14 @@ public static class PrivacyEngine
         return true;
     }
 
+    public static bool SetCloseToTray(bool v)
+    {
+        CloseToTray = v;
+        SaveSettings();
+        Log(v ? "关闭窗口时：收起到托盘（程序继续后台运行）。" : "关闭窗口时：直接退出程序（先恢复输入与触控板）。");
+        return true;
+    }
+
     public static bool SetDimBrightness(bool v)
     {
         if (v && ScreenOff)
@@ -3357,6 +3482,7 @@ public static class PrivacyEngine
         new SettingDesc("DimBrightness",     () => DimBrightness,     v => DimBrightness = v,     true),
         new SettingDesc("RemoteDetect",      () => RemoteDetect,      v => RemoteDetect = v,      false),
         new SettingDesc("RemoteHideOverlay", () => RemoteHideOverlay, v => RemoteHideOverlay = v, false),
+        new SettingDesc("CloseToTray",       () => CloseToTray,       v => CloseToTray = v,       false),
     };
 
     public static bool SaveSettings()

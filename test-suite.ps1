@@ -164,12 +164,14 @@ try {
     [PrivacyEngine]::DimBrightness = $true
     [PrivacyEngine]::RemoteDetect = $false
     [PrivacyEngine]::RemoteHideOverlay = $false
+    [PrivacyEngine]::CloseToTray = $false
     $saveResult = [PrivacyEngine]::SaveSettings()
     Check 'SaveSettings 返回成功' ($saveResult -eq $true)
     $cfgPath = Join-Path $tmp 'settings.conf'
     Check '设置写入临时目录' (Test-Path $cfgPath)
     $cfg = [System.IO.File]::ReadAllText($cfgPath, [System.Text.Encoding]::UTF8)
     Check '设置内容含 Mode' ($cfg -match 'Mode=lockstyle')
+    Check '设置内容含 CloseToTray' ($cfg -match 'CloseToTray=0')
     [PrivacyEngine]::Mode = 'maintenance'
     [PrivacyEngine]::Hotkey = ''
     [PrivacyEngine]::AntiBurn = $true
@@ -177,10 +179,12 @@ try {
     [PrivacyEngine]::DimBrightness = $false
     [PrivacyEngine]::RemoteDetect = $true
     [PrivacyEngine]::RemoteHideOverlay = $true
+    [PrivacyEngine]::CloseToTray = $true
     [PrivacyEngine]::LoadSettings()
     Check '设置往返：Mode' ([PrivacyEngine]::Mode -eq 'lockstyle') ([PrivacyEngine]::Mode)
     Check '设置往返：Hotkey' ([PrivacyEngine]::Hotkey -eq 'Ctrl+Alt+F9') ([PrivacyEngine]::Hotkey)
-    Check '设置往返：布尔项' ((-not [PrivacyEngine]::AntiBurn) -and [PrivacyEngine]::DimBrightness -and (-not [PrivacyEngine]::RemoteDetect) -and (-not [PrivacyEngine]::RemoteHideOverlay) -and (-not [PrivacyEngine]::BlockTouchpad))
+    Check '设置往返：布尔项' ((-not [PrivacyEngine]::AntiBurn) -and [PrivacyEngine]::DimBrightness -and (-not [PrivacyEngine]::RemoteDetect) -and (-not [PrivacyEngine]::RemoteHideOverlay) -and (-not [PrivacyEngine]::BlockTouchpad) -and (-not [PrivacyEngine]::CloseToTray))
+    [PrivacyEngine]::CloseToTray = $true   # 恢复默认，避免影响后续用例
 
     # 图片模式与图片路径必须能跨重启恢复（以前 image 被 LoadSettings 丢弃）
     $imgPath = Join-Path $tmp 'wall.png'
@@ -477,6 +481,10 @@ try {
     Check '面板：状态药丸存在' ($pill -and ($pill.Text -match '未遮罩')) ("text=" + $(if ($pill) { $pill.Text } else { '<none>' }))
     $exitBtn = Find-Ctl $panel 'ExitButton'
     Check '面板：退出按钮存在且为危险样式' ($exitBtn -and $exitBtn.Danger)
+    $closeTrayUi = Find-Ctl $panel 'CloseToTray'
+    Check '面板：关闭窗口行为设置项存在' ($null -ne $closeTrayUi)
+    $logDrawerUi = Find-Ctl $panel 'LogDrawer'
+    Check '面板：运行日志抽屉存在且默认隐藏' ((($null -ne $logDrawerUi) -and (-not $logDrawerUi.Visible)))
     $seg = Find-Ctl $panel 'black'
     $seg.Selected = $true
     Check '面板：切模式写入引擎' ([PrivacyEngine]::Mode -eq 'black') ([PrivacyEngine]::Mode)
@@ -660,6 +668,7 @@ try {
     $ip = [PrivacyEngine].GetProperty('IsShuttingDown', [System.Reflection.BindingFlags]'Public,Static')
     Check '控制台：退出标志属性存在' ($null -ne $ip)
     $sm = [PrivacyEngine].GetMethod('Start', [System.Reflection.BindingFlags]'Public,Static')
+    Check '引擎：CloseToTray 默认收起到托盘' ([PrivacyEngine]::CloseToTray -eq $true)
     Check 'Start 方法签名兼容（startHidden, openPanel）' ($sm -and $sm.GetParameters().Count -eq 2)
 } catch { Check '控制台优先启动 API' $false $_.Exception.Message }
 # ---------- 11. 真实配置未被测试改动 ----------
