@@ -25,3 +25,7 @@ desktop.ini
 .idea/
 *.suo
 *.user
+# Local scratch (never publish)
+scenes-*.txt
+键盘锁.ps1
+*.log
