@@ -805,13 +805,18 @@ public class ModernCard : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        float sc = DeviceDpi / 96f;
+        int radius = Math.Max(4, (int)(Radius * sc));
         Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
-        UiDraw.FillRound(e.Graphics, r, Radius, UiTheme.Card);
-        UiDraw.FillGradientRound(e.Graphics, r, Radius, Color.FromArgb(14, 255, 255, 255), Color.FromArgb(4, 255, 255, 255));
-        UiDraw.StrokeRound(e.Graphics, r, Radius, UiTheme.CardBorder, 1f);
+        UiDraw.FillRound(e.Graphics, r, radius, UiTheme.Card);
+        UiDraw.FillGradientRound(e.Graphics, r, radius, Color.FromArgb(14, 255, 255, 255), Color.FromArgb(4, 255, 255, 255));
+        UiDraw.StrokeRound(e.Graphics, r, radius, UiTheme.CardBorder, 1f);
         using (Pen hp = new Pen(Color.FromArgb(24, 255, 255, 255), 1f))
-            e.Graphics.DrawLine(hp, r.X + 14, r.Y + 1, r.Right - 15, r.Y + 1);
-        UiDraw.FillRound(e.Graphics, new Rectangle(19, 12, 3, 12), 1, Color.FromArgb(150, 255, 255, 255));
+            e.Graphics.DrawLine(hp, r.X + (int)(14 * sc), r.Y + 1, r.Right - (int)(15 * sc), r.Y + 1);
+        // 标题前的白色短竖条：随 DPI 缩放，避免 150% 下贴边
+        int bx = (int)(19 * sc), by = (int)(12 * sc);
+        int bw = Math.Max(2, (int)(3 * sc)), bh = (int)(12 * sc);
+        UiDraw.FillRound(e.Graphics, new Rectangle(bx, by, bw, bh), Math.Max(1, (int)(1 * sc)), Color.FromArgb(150, 255, 255, 255));
     }
 }
 
@@ -944,26 +949,28 @@ public class ModernToggle : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        int top = (Height - 22) / 2;
-        Rectangle track = new Rectangle(0, top, 42, 22);
+        int h = Math.Max(18, Height);
+        int trackH = h - 2;
+        Rectangle track = new Rectangle(1, 1, Math.Max(28, Width - 2), trackH);
+        int tr = trackH / 2;
 
         // 轨道：开启时绿色实心（状态色），关闭时半透明白色玻璃
         if (!Enabled)
         {
-            UiDraw.FillRound(e.Graphics, track, 11, Color.FromArgb(24, 255, 255, 255));
+            UiDraw.FillRound(e.Graphics, track, tr, Color.FromArgb(24, 255, 255, 255));
         }
         else if (_checked)
         {
-            UiDraw.FillRound(e.Graphics, track, 11, UiTheme.On);
-            UiDraw.SoftEdge(e.Graphics, track, 11, UiTheme.On, _hover ? 90 : 55);
+            UiDraw.FillRound(e.Graphics, track, tr, UiTheme.On);
+            UiDraw.SoftEdge(e.Graphics, track, tr, UiTheme.On, _hover ? 90 : 55);
         }
         else
         {
-            UiDraw.FillRound(e.Graphics, track, 11, Color.FromArgb(_hover ? 20 : 14, 255, 255, 255));
-            UiDraw.StrokeRound(e.Graphics, track, 11, Color.FromArgb(_hover ? 26 : 18, 255, 255, 255), 1f);
+            UiDraw.FillRound(e.Graphics, track, tr, Color.FromArgb(_hover ? 20 : 14, 255, 255, 255));
+            UiDraw.StrokeRound(e.Graphics, track, tr, Color.FromArgb(_hover ? 26 : 18, 255, 255, 255), 1f);
         }
 
-        int knob = 16;
+        int knob = Math.Max(10, trackH - 6);
         int kx = _checked ? track.Right - knob - 3 : track.X + 3;
         Rectangle knobRect = new Rectangle(kx, track.Y + 3, knob, knob);
         Color knobColor = !Enabled ? Color.FromArgb(118, 124, 136) : Color.White;
@@ -1270,6 +1277,10 @@ public class ControlPanelForm : Form
     public ControlPanelForm()
     {
         Text = "隐私屏 · 控制台";
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        // 关掉 WinForms 自带的 DPI 缩放：本项目全是绝对像素布局，系统缩放 150% 时
+        // WinForms 只放大窗体、不放大自绘子控件，会整体重叠；改为构造完控件后由 ApplyDpiScaling 手动整体缩放。
+        AutoScaleMode = AutoScaleMode.None;
         ClientSize = new Size(940, 636);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -1279,8 +1290,6 @@ public class ControlPanelForm : Form
         Font = UiTheme.FontRegular(9.5f);
         Icon = UiIcon.CreateAppIcon();
         KeyPreview = true;
-        AutoScaleDimensions = new SizeF(96F, 96F);
-        AutoScaleMode = AutoScaleMode.Dpi;
         DoubleBuffered = true;
         _tips = new ToolTip();
 
@@ -1308,6 +1317,19 @@ public class ControlPanelForm : Form
         };
 
         RefreshFromEngine();
+        ApplyDpiScaling();
+    }
+
+    // 按系统 DPI 整体缩放一次：窗体、卡片、按钮、标签都乘同一比例，
+    // 与 GDI 文本在大字号下自带的 1.5 倍渲染保持一致（此时不再有 WinForms 的半套缩放）。
+    private void ApplyDpiScaling()
+    {
+        float dpi = 96f;
+        try { using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) dpi = g.DpiX; }
+        catch { }
+        float factor = dpi / 96f;
+        if (factor <= 1.01f) return;
+        Scale(new SizeF(factor, factor));
     }
 
     protected override void OnHandleCreated(EventArgs e)
