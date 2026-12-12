@@ -53,6 +53,9 @@ param(
     [switch]$ScreenOff,
     [switch]$DimBrightness,
     [switch]$EatClicks,
+    # 只屏蔽键盘、放行鼠标：等价于 -BlockMouse:$false -BlockTouchpad:$false -EatClicks:$false
+    # 前提是必须设了密码，否则键盘根本不会被吞（见 InputBlocker.KbProc 的防呆兜底）
+    [switch]$KeyboardOnly,
     [switch]$StartHidden,
     [switch]$SelfTest,
     [switch]$CompileOnly,
@@ -1066,6 +1069,7 @@ public static class HotkeyParser
         mods = 0; vk = 0;
         if (string.IsNullOrEmpty(spec)) return false;
         string[] parts = spec.Split('+');
+        bool haveKey = false;
         foreach (string raw in parts)
         {
             string t = raw.Trim().ToLowerInvariant();
@@ -1107,6 +1111,8 @@ public static class HotkeyParser
                 }
             }
             if (k == 0) return false;
+            if (haveKey) return false;   // 主键只能有一个，避免 "Ctrl+F12+F11" 被静默当成 F11
+            haveKey = true;
             vk = k;
         }
         if (mods == 0 || vk == 0) return false;
@@ -1145,6 +1151,7 @@ public static class PrivacyEngine
     private static List<OverlayForm> _overlays = new List<OverlayForm>();
     private static List<object[]> _brightness = new List<object[]>();
     private static NotifyIcon _tray;
+    private static bool _saveSettingsWarned = false;
     private static HotkeyHost _hotkeyHost;
     private static InputBlocker _inputBlocker;
     private static Mutex _mutex;
@@ -1235,11 +1242,19 @@ public static class PrivacyEngine
         try { _uiInvoker = new Control(); IntPtr h = _uiInvoker.Handle; } catch { }   // 供后台线程切回 UI 线程用
         Stopwatch swAll = Stopwatch.StartNew();
         if (startHidden) Log("-StartHidden 已不再需要：启动后一律先不遮罩，由托盘『开始遮罩…』手动开始。");
-        // 进程退出兜底：无论怎么退出，都把触控板恢复回来（只触发不等待，避免退出卡住）
+        // 进程退出兜底：无论怎么退出，都把触控板恢复回来；并等排队中的操作收敛，避免"刚恢复又被禁用做完"
         AppDomain.CurrentDomain.ProcessExit += delegate
         {
-            if (Touchpad.UseDeviceMode && Touchpad.DeviceModeConfigured()) Touchpad.DeviceEnableFast();
-            else Touchpad.Restore();
+            try
+            {
+                _exitRequested = true;    // 退出阶段 TouchpadApply 只允许恢复
+                DeviceWorkAsync(true);    // 排在正在跑的禁用操作之后，最终一定执行恢复
+                if (Touchpad.UseDeviceMode && Touchpad.DeviceModeConfigured()) Touchpad.DeviceEnableFast();
+                else Touchpad.Restore();
+                int spins = 0;
+                while (Volatile.Read(ref _touchpadWorker) != 0 && spins++ < 30) Thread.Sleep(50);   // 最多 1.5s
+            }
+            catch { }
         };
         StepTime("设置托盘图标", delegate { SetupTray(); });
         StepTime("注册热键", delegate { SetupHotkey(Hotkey); });
@@ -1577,8 +1592,11 @@ public static class PrivacyEngine
     /// <summary>开始前让用户输入一遍密码，防止遮罩后忘了密码被锁在外面；未设密码直接通过。</summary>
     public static bool ConfirmPasswordForStart()
     {
+        string what = BlockMouse
+            ? "遮罩后会屏蔽鼠标和键盘，只能靠这个密码解锁。"
+            : "遮罩后会屏蔽键盘，鼠标仍可用，键盘只认这个密码。";
         return AskPassword("开始遮罩 - 确认密码",
-            "遮罩后会屏蔽鼠标和键盘，只能靠这个密码解锁。\n请先输入一遍，确认你还记得它：");
+            what + "\n请先输入一遍，确认你还记得它：");
     }
 
     private static bool AskPassword(string title, string intro)
@@ -1669,6 +1687,27 @@ public static class PrivacyEngine
         catch (Exception ex) { Log("打开路径失败：" + path + "：" + ex.Message); }
     }
 
+    /// <summary>托盘切到"图片伪装"时选图；返回 null 表示用户取消。</summary>
+    private static string ChooseImageFile()
+    {
+        try
+        {
+            OpenFileDialog dlg = new OpenFileDialog();
+            dlg.Title = "选择遮罩图片";
+            dlg.Filter = "图片文件|*.jpg;*.jpeg;*.png;*.bmp;*.gif|所有文件|*.*";
+            dlg.CheckFileExists = true;
+            try
+            {
+                if (!string.IsNullOrEmpty(ImagePath) && File.Exists(ImagePath))
+                    dlg.InitialDirectory = Path.GetDirectoryName(ImagePath);
+            }
+            catch { }
+            if (dlg.ShowDialog() != DialogResult.OK) return null;
+            return dlg.FileName;
+        }
+        catch (Exception ex) { Log("选择图片失败：" + ex.Message); return null; }
+    }
+
 
     /// <summary>
     /// 把耗时动作丢回消息循环执行：键盘/鼠标钩子回调里绝对不能做耗时操作，
@@ -1692,38 +1731,63 @@ public static class PrivacyEngine
         catch (Exception ex) { Log("延迟调度失败：" + ex.Message); }
     }
 
+    // ---------- 触控板设备操作：单消费者 + 最新目标 ----------
+    // 以前每次 Show/Hide 都起一条新线程，禁用/恢复两条线程的执行顺序没有保证：
+    // 快速 Show→Hide→Show 时，恢复可能先于禁用完成，最后触控板停在禁用态。
+    // 现在统一排队：后到的请求覆盖先到的，执行完最终状态一定与界面一致。
+    private static int _touchpadPending = 0;   // 0 无；1 待禁用；2 待恢复
+    private static int _touchpadWorker = 0;    // 是否已有消费者在跑
+    private static volatile bool _exitRequested = false;
+
     /// <summary>触控板设备操作放到后台线程，绝不阻塞 UI/钩子线程。</summary>
     private static void DeviceWorkAsync(bool enable)
     {
-        ThreadPool.QueueUserWorkItem(delegate
+        _touchpadPending = enable ? 2 : 1;
+        if (Interlocked.CompareExchange(ref _touchpadWorker, 1, 0) != 0) return;   // 已有消费者，它会捡起最新目标
+        ThreadPool.QueueUserWorkItem(delegate { TouchpadLoop(); });
+    }
+
+    private static void TouchpadLoop()
+    {
+        while (true)
         {
-            try
-            {
-                if (!Touchpad.UseDeviceMode || !Touchpad.DeviceModeConfigured())
-                {
-                    if (enable) Touchpad.Restore();
-                    else if (Touchpad.Available && Touchpad.Disable()) Log("触控板总开关已关闭（注册表方式，对三指手势可能无效）。");
-                    return;
-                }
-                if (enable)
-                {
-                    if (Touchpad.DeviceEnable()) Log("触控板设备已恢复可用。");
-                    else Log("触控板设备恢复未确认成功，请运行 恢复触控板.cmd。");
-                }
-                else
-                {
-                    if (Touchpad.DeviceDisable()) Log("已禁用触控板设备并确认生效（指针 + 三指/四指手势全部失效），解锁后自动启用。");
-                    else
-                    {
-                        string st;
-                        Touchpad.DeviceUsable(out st);
-                        Log("触控板设备禁用未确认生效（" + st + "），回退到注册表开关。");
-                        if (Touchpad.Disable()) Log("已回退：注册表开关已关闭触控板。");
-                    }
-                }
-            }
+            int target = Interlocked.Exchange(ref _touchpadPending, 0);
+            if (target == 0) break;
+            try { TouchpadApply(target == 1); }
             catch (Exception ex) { Log("触控板设备操作异常：" + ex.Message); }
-        });
+        }
+        Interlocked.Exchange(ref _touchpadWorker, 0);
+        // 退出竞态兜底：正要收尾时又来了新目标且没有其他线程接手 → 再拉起一个消费者
+        if (Volatile.Read(ref _touchpadPending) != 0 &&
+            Interlocked.CompareExchange(ref _touchpadWorker, 1, 0) == 0)
+            ThreadPool.QueueUserWorkItem(delegate { TouchpadLoop(); });
+    }
+
+    private static void TouchpadApply(bool enable)
+    {
+        if (_exitRequested) enable = true;   // 正在退出：只允许"恢复"，别把触控板留在禁用态
+        if (!Touchpad.UseDeviceMode || !Touchpad.DeviceModeConfigured())
+        {
+            if (enable) Touchpad.Restore();
+            else if (Touchpad.Available && Touchpad.Disable()) Log("触控板总开关已关闭（注册表方式，对三指手势可能无效）。");
+            return;
+        }
+        if (enable)
+        {
+            if (Touchpad.DeviceEnable()) Log("触控板设备已恢复可用。");
+            else Log("触控板设备恢复未确认成功，请运行 恢复触控板.cmd。");
+        }
+        else
+        {
+            if (Touchpad.DeviceDisable()) Log("已禁用触控板设备并确认生效（指针 + 三指/四指手势全部失效），解锁后自动启用。");
+            else
+            {
+                string st;
+                Touchpad.DeviceUsable(out st);
+                Log("触控板设备禁用未确认生效（" + st + "），回退到注册表开关。");
+                if (Touchpad.Disable()) Log("已回退：注册表开关已关闭触控板。");
+            }
+        }
     }
 
     /// <summary>显示器电源开关：广播 SendMessage 可能被卡住的窗口拖死，这里改成带超时。</summary>
@@ -1858,6 +1922,29 @@ public static class PrivacyEngine
                 }
             };
             modeMenu.DropDownItems.Add(mi);
+        }
+
+        // 图片模式：以前托盘没有入口、settings.conf 也不认 image，导致"命令行能用、重启就丢"
+        ToolStripMenuItem imageItem = new ToolStripMenuItem("图片伪装…（选择图片）");
+        imageItem.Checked = (Mode == "image");
+        imageItem.Click += delegate
+        {
+            string picked = ChooseImageFile();
+            if (string.IsNullOrEmpty(picked)) return;
+            ImagePath = picked;
+            Mode = "image";
+            NormalizeConflicts();
+            Log("遮罩模式已切换为 图片伪装（" + picked + "）。");
+            if (IsShown) { Hide(); Show(); }
+            SaveSettings();
+            UpdateTrayState();
+        };
+        modeMenu.DropDownItems.Add(imageItem);
+        if (Mode == "image" && !string.IsNullOrEmpty(ImagePath))
+        {
+            ToolStripMenuItem imageInfo = new ToolStripMenuItem("当前图片：" + Path.GetFileName(ImagePath));
+            imageInfo.Enabled = false;
+            modeMenu.DropDownItems.Add(imageInfo);
         }
 
         // 屏蔽与显示
@@ -2084,18 +2171,37 @@ public static class PrivacyEngine
         new SettingDesc("RemoteHideOverlay", () => RemoteHideOverlay, v => RemoteHideOverlay = v, false),
     };
 
-    public static void SaveSettings()
+    public static bool SaveSettings()
     {
         try
         {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("Mode=" + Mode);
             sb.AppendLine("Hotkey=" + Hotkey);
+            sb.AppendLine("ImagePath=" + ImagePath);
             foreach (SettingDesc s in BoolSettings)
                 sb.AppendLine(s.Key + "=" + (s.Get() ? "1" : "0"));
             File.WriteAllText(SettingsPath, sb.ToString(), Encoding.UTF8);
+            return true;
         }
-        catch { }
+        catch (Exception ex)
+        {
+            // 以前这里静默吞异常：磁盘只读/被占用时界面一切正常，重启才发现设置全丢。
+            Log("配置保存失败：" + ex.Message + "（" + SettingsPath + "）");
+            try
+            {
+                if (_tray != null && !_saveSettingsWarned)
+                {
+                    _saveSettingsWarned = true;
+                    _tray.BalloonTipTitle = "隐私屏 - 设置未保存";
+                    _tray.BalloonTipText = "settings.conf 写入失败（" + ex.Message + "）。本次运行内设置仍生效，但重启后会丢失。";
+                    _tray.BalloonTipIcon = ToolTipIcon.Warning;
+                    _tray.ShowBalloonTip(4000);
+                }
+            }
+            catch { }
+            return false;
+        }
     }
 
     public static void LoadSettings()
@@ -2114,12 +2220,16 @@ public static class PrivacyEngine
             }
             string g;
             if (kv.TryGetValue("Mode", out g) &&
-                (g == "maintenance" || g == "black" || g == "lockstyle")) Mode = g;
+                (g == "maintenance" || g == "black" || g == "lockstyle" || g == "image")) Mode = g;
             if (kv.TryGetValue("Hotkey", out g) && !string.IsNullOrEmpty(g)) Hotkey = g;
+            if (kv.TryGetValue("ImagePath", out g)) ImagePath = g;
             foreach (SettingDesc s in BoolSettings)
                 if (kv.TryGetValue(s.Key, out g)) s.Set(g == "1");
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Log("配置读取失败：" + ex.Message + "（" + SettingsPath + "）");
+        }
     }
 
     // 设置冲突收口：互相矛盾或组合后没有意义的设置，要么联动关掉、要么明确拒绝，
@@ -2434,8 +2544,30 @@ public static class PrivacyEngine
                 {
                     Password = newPwd;
                     if (_inputBlocker != null) _inputBlocker.UpdatePassword(newPwd);
-                    try { File.WriteAllText(Path.Combine(AppDir, "password.txt"), newPwd, Encoding.UTF8); } catch { }
-                    Log("密码已修改并保存（长度 " + newPwd.Length + "，只保留数字/小写字母）。");
+                    // 临时文件 + 回读 + 覆盖：写失败必须明确告诉用户，不能嘴上说"已保存"
+                    string saveError = null;
+                    try
+                    {
+                        string pwdPath = Path.Combine(AppDir, "password.txt");
+                        string tmp = pwdPath + ".tmp";
+                        File.WriteAllText(tmp, newPwd, Encoding.UTF8);
+                        if (File.ReadAllText(tmp, Encoding.UTF8) != newPwd) throw new IOException("回读校验失败");
+                        File.Copy(tmp, pwdPath, true);
+                        File.Delete(tmp);
+                        if (!File.Exists(pwdPath)) throw new IOException("写入后文件不存在");
+                    }
+                    catch (Exception ex) { saveError = ex.Message; }
+                    if (saveError == null)
+                    {
+                        Log("密码已修改并保存（长度 " + newPwd.Length + "，只保留数字/小写字母）。");
+                    }
+                    else
+                    {
+                        Log("密码已修改，但保存失败：" + saveError + "（本次运行内有效，重启后恢复旧密码）。");
+                        MessageBox.Show("密码在本次运行中已生效，但写入 password.txt 失败：\n" + saveError +
+                            "\n\n重启后密码会恢复为旧值。请检查文件是否被占用、只读或没有写权限。",
+                            "密码未保存", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
                     RebuildMenu();
                 }
             }
@@ -2487,7 +2619,20 @@ public static class PrivacyEngine
             {
                 Password = "";
                 if (_inputBlocker != null) _inputBlocker.UpdatePassword("");
-                try { File.Delete(Path.Combine(AppDir, "password.txt")); } catch { }
+                string delError = null;
+                try
+                {
+                    string pwdPath = Path.Combine(AppDir, "password.txt");
+                    if (File.Exists(pwdPath)) File.Delete(pwdPath);
+                }
+                catch (Exception ex) { delError = ex.Message; }
+                if (delError != null)
+                {
+                    Log("关闭密码：内存已清除，但删除 password.txt 失败：" + delError);
+                    MessageBox.Show("密码已在本次运行中关闭，但删除 password.txt 失败：\n" + delError +
+                        "\n\n重启后旧密码仍会生效，请手动删除该文件。", "密码文件未删除",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
                 // 无密码时，依赖密码的功能全部关闭
                 if (BlockMouse)
                 {
@@ -2588,13 +2733,18 @@ if ($pwdRaw -cne $Password) {
 
 [PrivacyEngine]::AppDir = $scriptDir
 
+# 日志路径先就绪：这样"配置读取失败"也写得进日志
+$logFile = Find-ConfigFile 'privacy-screen.log' '隐私屏日志.txt'
+[PrivacyEngine]::LogPath = $logFile
+
 # 先从配置文件加载上次保存的开关状态
 [PrivacyEngine]::LoadSettings()
 
 # 命令行明确传递的参数覆盖配置文件的值
 if ($PSBoundParameters.ContainsKey('Mode')) { [PrivacyEngine]::Mode = $Mode }
 if ($PSBoundParameters.ContainsKey('Hotkey')) { [PrivacyEngine]::Hotkey = $Hotkey }
-[PrivacyEngine]::ImagePath = $ImagePath
+# 命令行显式给了 -ImagePath 才覆盖配置里的；否则保留 settings.conf 里记住的图片
+if ($PSBoundParameters.ContainsKey('ImagePath')) { [PrivacyEngine]::ImagePath = $ImagePath }
 [PrivacyEngine]::CustomText = $Text
 [PrivacyEngine]::Password = $Password
 if ($PSBoundParameters.ContainsKey('ScreenOff')) { [PrivacyEngine]::ScreenOff = $ScreenOff.IsPresent }
@@ -2606,14 +2756,22 @@ if ($PSBoundParameters.ContainsKey('AntiBurn')) { [PrivacyEngine]::AntiBurn = $A
 if ($PSBoundParameters.ContainsKey('RemoteDetect')) { [PrivacyEngine]::RemoteDetect = $RemoteDetect }
 if ($PSBoundParameters.ContainsKey('RemoteHideOverlay')) { [PrivacyEngine]::RemoteHideOverlay = $RemoteHideOverlay }
 
+# -KeyboardOnly：只吞键盘，鼠标/触控板/点击全部放行
+if ($KeyboardOnly) {
+    [PrivacyEngine]::BlockMouse = $false
+    [PrivacyEngine]::BlockTouchpad = $false
+    [PrivacyEngine]::EatClicks = $false
+    if ([string]::IsNullOrEmpty([PrivacyEngine]::Password)) {
+        Write-Warning '[隐私屏] -KeyboardOnly 需要先设密码（password.txt 或 -Password），否则键盘不会被屏蔽：没密码还吞键，就没有任何解锁途径。'
+    }
+}
+
 # 设置冲突统一收口（灭屏/鼠标屏蔽/防烧屏/图片缺图/远控依赖等）
 # 见 [PrivacyEngine]::NormalizeConflicts()：互相矛盾的项会自动关闭并写日志，避免"选了A实际跑B"
 $__hadBlockMouse = [PrivacyEngine]::BlockMouse
 [PrivacyEngine]::RemoteEndPolls = [int][Math]::Max(1, [Math]::Ceiling($RemoteEndDelaySec / 1.5))
 [PrivacyEngine]::RemoteProcesses = $RemoteProcesses
 [RemoteSession]::SessionWindowClasses = $RemoteSessionClasses
-$logFile = Find-ConfigFile 'privacy-screen.log' '隐私屏日志.txt'
-[PrivacyEngine]::LogPath = $logFile
 
 # 日志路径就绪后再收口，保证每一项自动关闭都写进日志
 [PrivacyEngine]::NormalizeConflicts()
@@ -2755,9 +2913,10 @@ if ($Text) {
 }
 if ($ScreenOff) { Write-Host '  屏幕断电   : 开启（遮罩显示时同时关闭显示器电源）' }
 if ($DimBrightness) { Write-Host '  亮度归零   : 开启（隐藏时自动恢复）' }
-if ($EatClicks) { Write-Host '  拦截鼠标   : 开启（注意：AI 的鼠标操作也会被挡）' }
-if ($BlockMouse) { Write-Host '  屏蔽鼠标   : 开启（真人鼠标/触控板指针在遮罩期间完全无响应，AI 注入输入放行）' }
-if ($BlockTouchpad) {
+if ([PrivacyEngine]::EatClicks) { Write-Host '  拦截鼠标   : 开启（注意：AI 的鼠标操作也会被挡）' }
+if ([PrivacyEngine]::BlockMouse) { Write-Host '  屏蔽鼠标   : 开启（真人鼠标/触控板指针在遮罩期间完全无响应，AI 注入输入放行）' }
+else { Write-Host '  屏蔽鼠标   : 关闭（-KeyboardOnly：鼠标指针/点击/滚轮照常可用）' }
+if ([PrivacyEngine]::BlockTouchpad) {
     if ([Touchpad]::UseDeviceMode) { Write-Host '  屏蔽触控板 : 开启（设备级禁用：指针 + 三指/四指手势全部失效，解锁自动恢复）' }
     else { Write-Host '  屏蔽触控板 : 开启（注册表开关：对三指手势可能无效，建议配置 -SetupTouchpadDevice）' }
 }

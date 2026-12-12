@@ -73,6 +73,8 @@ try {
     Check '热键缺少修饰键被拒' (-not [HotkeyParser]::TryParse('F12', [ref]$m, [ref]$v))
     $m = 0; $v = 0
     Check '热键未知键名被拒' (-not [HotkeyParser]::TryParse('Ctrl+Nope', [ref]$m, [ref]$v))
+    $m = 0; $v = 0
+    Check '热键重复主键被拒（Ctrl+F12+F11）' (-not [HotkeyParser]::TryParse('Ctrl+F12+F11', [ref]$m, [ref]$v)) "m=$m v=$v"
 } catch { Check '热键解析' $false $_.Exception.Message }
 
 # ---------- 3. 密码净化（防自锁） ----------
@@ -88,7 +90,7 @@ $tmp = Join-Path $env:TEMP ('ps-cfg-' + [guid]::NewGuid().ToString('N'))
 try {
     New-Item -ItemType Directory -Path $tmp | Out-Null
     [PrivacyEngine]::AppDir = $tmp
-    [PrivacyEngine]::Mode = 'lockstyle'
+    [PrivacyEngine]::Mode = 'image'
     [PrivacyEngine]::Hotkey = 'Ctrl+Alt+F9'
     [PrivacyEngine]::AntiBurn = $false
     [PrivacyEngine]::BlockMouse = $true
@@ -98,12 +100,16 @@ try {
     [PrivacyEngine]::DimBrightness = $true
     [PrivacyEngine]::RemoteDetect = $false
     [PrivacyEngine]::RemoteHideOverlay = $false
-    [PrivacyEngine]::SaveSettings()
+    [PrivacyEngine]::ImagePath = 'C:\pics\my wall 1.png'
+    $saveResult = [PrivacyEngine]::SaveSettings()
     $cfgPath = Join-Path $tmp 'settings.conf'
     Check '设置写入临时目录' (Test-Path $cfgPath)
     $cfg = [System.IO.File]::ReadAllText($cfgPath, [System.Text.Encoding]::UTF8)
-    Check '设置内容含 Mode' ($cfg -match 'Mode=lockstyle')
+    Check '设置内容含 Mode' ($cfg -match 'Mode=image')
+    Check '设置内容含 ImagePath（含空格路径）' ($cfg.Contains('ImagePath=C:\pics\my wall 1.png'))
+    Check 'SaveSettings 返回成功' ($saveResult -eq $true)
     [PrivacyEngine]::Mode = 'maintenance'
+    [PrivacyEngine]::ImagePath = ''
     [PrivacyEngine]::Hotkey = ''
     [PrivacyEngine]::AntiBurn = $true
     [PrivacyEngine]::BlockTouchpad = $true
@@ -111,7 +117,8 @@ try {
     [PrivacyEngine]::RemoteDetect = $true
     [PrivacyEngine]::RemoteHideOverlay = $true
     [PrivacyEngine]::LoadSettings()
-    Check '设置往返：Mode' ([PrivacyEngine]::Mode -eq 'lockstyle') ([PrivacyEngine]::Mode)
+    Check '设置往返：Mode' ([PrivacyEngine]::Mode -eq 'image') ([PrivacyEngine]::Mode)
+    Check '设置往返：ImagePath' ([PrivacyEngine]::ImagePath -eq 'C:\pics\my wall 1.png') ([PrivacyEngine]::ImagePath)
     Check '设置往返：Hotkey' ([PrivacyEngine]::Hotkey -eq 'Ctrl+Alt+F9') ([PrivacyEngine]::Hotkey)
     Check '设置往返：布尔项' ((-not [PrivacyEngine]::AntiBurn) -and [PrivacyEngine]::DimBrightness -and (-not [PrivacyEngine]::RemoteDetect) -and (-not [PrivacyEngine]::RemoteHideOverlay) -and (-not [PrivacyEngine]::BlockTouchpad))
 } catch { Check '设置读写' $false $_.Exception.Message } finally {
@@ -235,6 +242,9 @@ try {
         Check '托盘菜单条目数 >= 10' ($menu.Items.Count -ge 10) ("count={0}" -f $menu.Items.Count)
         Check '第 1 项是状态行且禁用' ((-not $menu.Items[0].Enabled) -and ($menu.Items[0].Text -match '遮罩')) ("text={0}" -f $menu.Items[0].Text)
         Check '第 2 项是主操作（开始/停止）' ($menu.Items[1].Text -match '开始遮罩|停止遮罩') ("text={0}" -f $menu.Items[1].Text)
+        $modeMenu = $menu.Items[3]
+        $modeTexts = @($modeMenu.DropDownItems | ForEach-Object { $_.Text })
+        Check '模式子菜单含图片伪装入口' (@($modeTexts | Where-Object { $_ -like '图片伪装*' }).Count -eq 1) ("items=" + ($modeTexts -join ' | '))
         $menu.Dispose()
     }
 } catch { Check '托盘菜单' $false $_.Exception.Message }
@@ -333,6 +343,32 @@ RemoteHideOverlay=0
 } catch { Check '启动默认不遮罩' $false $_.Exception.Message } finally {
     if ($appProc -and -not $appProc.HasExited) { try { $appProc.Kill(); } catch { } }
     if (Test-Path $e2e2) { Remove-Item $e2e2 -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# ---------- 10c. 静默启动器参数转义（-Text "hello world" 必须作为带引号的一个参数转发） ----------
+$launcher = Join-Path $root 'silent-launch.exe'
+$launcherChild = $null
+try {
+    if (-not (Test-Path $launcher)) {
+        Check '启动器参数转义（跳过：silent-launch.exe 未构建）' $true
+    }
+    else {
+        Start-Process -FilePath $launcher -ArgumentList '-CompileOnly -Text "hello world"'
+        $deadline3 = (Get-Date).AddSeconds(15)
+        while ((Get-Date) -lt $deadline3 -and -not $launcherChild) {
+            Start-Sleep -Milliseconds 200
+            $launcherChild = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+                Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*-File*privacy-screen.ps1*' -and $_.CommandLine -like '*hello world*' -and $_.CommandLine -notlike '*Get-CimInstance*' } |
+                Select-Object -First 1
+        }
+        if ($launcherChild) {
+            Check '启动器转发含空格参数时保留引号' ($launcherChild.CommandLine -like '*-Text "hello world"*') ("cmd=" + $launcherChild.CommandLine)
+        } else {
+            Check '启动器转发参数（未捕获到子进程）' $false 'child process not found'
+        }
+    }
+} catch { Check '静默启动器参数转义' $false $_.Exception.Message } finally {
+    if ($launcherChild) { try { Stop-Process -Id $launcherChild.ProcessId -Force -ErrorAction SilentlyContinue } catch { } }
 }
 
 # ---------- 11. 真实配置未被测试改动 ----------

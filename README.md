@@ -138,7 +138,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\privacy-screen.ps1
 | ● 遮罩中 · 输入密码解锁 / ○ 未遮罩 · 点击下方开始 | Status line (disabled, always first) — current state at a glance |
 | 停止遮罩… | Shown only while masked: asks for the password first, then hides |
 | 开始遮罩…（先确认密码） | Shown only while unmasked (bold): confirm password → unlock hint → mask |
-| 遮罩模式 → | Submenu: 维护伪装 / 纯黑屏 / 锁屏伪装 (switches live if overlay is shown) |
+| 遮罩模式 → | Submenu: 维护伪装 / 纯黑屏 / 锁屏伪装 / 图片伪装…（选择图片） (switches live if overlay is shown; the chosen image is remembered in `settings.conf`) |
+| 　当前图片：xxx | Shown only in image mode (disabled) — which image is being used |
 | 屏蔽与显示 → | Runtime toggles: |
 | 　☑ 防烧屏 | Pixel drift + subtle brightness variation |
 | 　☑ 屏蔽鼠标 | Block real mouse input; AI injected input passes through |
@@ -174,6 +175,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\privacy-screen.ps1
 
 > 自定义文字（`-Text` 参数或 `遮罩文字.txt`）只对**维护伪装 / 锁屏伪装**生效；纯黑屏与图片模式一律不叠文字。
 
+> 图片模式的入口和持久化：托盘『遮罩模式 → 图片伪装…（选择图片）』选中的图片路径会写入 `settings.conf` 的 `ImagePath=`，重启后保持，不会重启就变回纯黑屏；托盘里还会显示当前图片文件名。
+
 ### 互斥与联动规则 Constraints & Dependencies
 
 To prevent unrecoverable states or wasted resources, these rules apply automatically:
@@ -187,8 +190,11 @@ To prevent unrecoverable states or wasted resources, these rules apply automatic
 | 远控收遮罩需远程检测 | Can't enable remote-hide without remote-detect; disabling remote-detect auto-disables remote-hide |
 | 黑屏/图片模式→防烧屏 | Black/image modes force anti-burn off (drift would break a pure black / picture screen); the tray item is greyed out |
 | 图片模式需图片 | `-Mode image` without a valid `-ImagePath` falls back to pure black (logged) |
+| 热键单主键 | A hotkey is one modifier combo + exactly one main key; `Ctrl+F12+F11` is rejected (previously the last key silently won) |
 
 > 所有冲突在**启动、切换模式、开始遮罩前**统一校验（`NormalizeConflicts`），自动关闭冲突项并写日志 `设置冲突：…`；托盘里当前不可用的开关会置灰并带悬停提示。
+
+> 写盘失败不会假装成功：`settings.conf` 保存失败会弹一次托盘气泡并写日志；`password.txt` 保存失败会弹窗提示"本次运行有效、重启恢复旧值"。
 
 ---
 
@@ -225,7 +231,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test-suite.ps1
 | `-Mode maintenance` (default) | Dark overlay + "System maintenance" + fake progress percentage |
 | `-Mode black` | Pure black screen (looks like monitor is off) |
 | `-Mode lockstyle` | Lock screen wallpaper + large clock (`HH:mm`, no seconds — the text is stable within a minute, so nothing redraws every second) + "Locked · Do not touch" |
-| `-Mode image -ImagePath path` | Custom image overlay |
+| `-Mode image -ImagePath path` | Custom image overlay (the path is saved to `settings.conf` and kept across restarts; the tray also offers 遮罩模式 → 图片伪装…（选择图片）) |
 | `-Text 'line1\|line2'` | Custom overlay text; use `\|` or newlines (or `\n`) for multiple lines; works with any mode. **If `-Text` is not set, reads from `overlay-text.txt` in the same directory** |
 | `-Password 1234` | **Default: 1234**. Type password silently to unlock while overlay is shown (no prompts, nothing typed into your project); pass `-Password ''` to disable password (hotkey toggles directly) |
 | `-Hotkey 'Ctrl+Shift+Alt+F12'` | Custom hotkey (supports F1-F24, letters, Esc, Pause, etc.) |
@@ -473,6 +479,8 @@ Three ways to change the password (choose one):
 
 Priority: `password.txt` > `-Password` parameter > default `1234`.
 
+> 写 `password.txt` 失败（被占用、只读、没有写权限）会弹窗明确提示：新密码只在本次运行内有效，重启会恢复旧密码；托盘『关闭密码』删除失败同样会弹窗提醒手动删除。
+
 > **开始遮罩前会先要你输入一遍密码**（托盘『开始遮罩…』/ 热键 / 双击托盘都走这一步），确认你还记得它；随后弹出解锁方式说明（输密码在哪都能解锁、热键是什么），点确认才真正盖遮罩。这样不会出现"盖上之后才发现密码忘了"的死局。
 
 > 密码只保留**数字和英文字母（统一小写）**：遮罩期间键盘被钩子吞掉且没有输入法，符号和大写字母根本打不出来，保留它们等于永久锁死。托盘改密码时含非法字符会直接拒绝并提示；`password.txt` / `-Password` 里的非法字符会被剔除并在控制台告警。
@@ -542,7 +550,7 @@ New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies
 ├── restore-touchpad.cmd    # 触控板卡在禁用时手动恢复 Manual touchpad restore
 ├── setup-touchpad.cmd      # 配置触控板设备级屏蔽 Configure touchpad device-level blocking
 ├── selfcheck.ps1           # GDI+DXGI 截图豁免自检 Screenshot exclusion self-test
-├── test-suite.ps1          # 全局回归测试（35 项）Global regression suite
+├── test-suite.ps1          # 全局回归测试（51 项）Global regression suite
 ├── diagnose.ps1            # 输入与远程诊断 Input & remote diagnostic
 ├── diagnose.cmd            # 诊断启动器 Diagnostic launcher
 ├── overlay-text.txt        # (可选) 自定义遮罩文字 Custom overlay text

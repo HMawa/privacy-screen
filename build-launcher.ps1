@@ -5,7 +5,8 @@
   even when Windows Terminal is the default terminal on Windows 11.
 
   Usage: powershell -NoProfile -ExecutionPolicy Bypass -File .\build-launcher.ps1
-  Pass args to main program: silent-launch.exe -Mode black   (args are forwarded as-is)
+  Pass args to main program: silent-launch.exe -Mode black
+  Args containing spaces/quotes are quoted correctly before being forwarded.
 #>
 
 [CmdletBinding()]
@@ -17,6 +18,7 @@ $code = @'
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Windows.Forms;
 
 public static class PrivacyScreenLauncher
@@ -36,16 +38,43 @@ public static class PrivacyScreenLauncher
         string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
             @"WindowsPowerShell\v1.0\powershell.exe");
 
-        string extra = "";
-        if (args != null && args.Length > 0) extra = " " + string.Join(" ", args);
+        // 以前直接 string.Join(" ", args)：-Text "hello world" 会被拆成两个参数、
+        // 带空格的图片路径会解析失败。这里按 Windows 命令行规则逐个加引号转义。
+        StringBuilder extra = new StringBuilder();
+        if (args != null)
+        {
+            foreach (string a in args)
+            {
+                extra.Append(' ');
+                extra.Append(Quote(a));
+            }
+        }
 
         ProcessStartInfo psi = new ProcessStartInfo();
         psi.FileName = ps;
-        psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\" -HideConsole" + extra;
+        psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\" -HideConsole" + extra.ToString();
         psi.WorkingDirectory = dir;
         psi.UseShellExecute = false;
         psi.CreateNoWindow = true;
         Process.Start(psi);
+    }
+
+    // Windows 命令行转义：含空格/制表符/引号（或空串）的参数整体加双引号；
+    // 参数里原有的反斜杠按"后面跟引号/结尾"加倍，内部引号写成 \"。
+    private static string Quote(string s)
+    {
+        if (s.Length > 0 && s.IndexOfAny(new char[] { ' ', '\t', '"', '\n', '\r' }) < 0) return s;
+        StringBuilder sb = new StringBuilder("\"");
+        int bs = 0;
+        foreach (char c in s)
+        {
+            if (c == '\\') { sb.Append(c); bs++; }
+            else if (c == '"') { sb.Append('\\', bs + 1); sb.Append('"'); bs = 0; }
+            else { sb.Append(c); bs = 0; }
+        }
+        sb.Append('\\', bs);
+        sb.Append('"');
+        return sb.ToString();
     }
 }
 '@
