@@ -33,7 +33,7 @@
    powershell -NoProfile -ExecutionPolicy Bypass -File .\privacy-screen.ps1 -SelfTest
    powershell -NoProfile -ExecutionPolicy Bypass -File .\privacy-screen.ps1 -CompileOnly
 
- 退出：托盘图标右键"退出"；紧急时 Ctrl+Alt+Del -> 任务管理器结束 powershell。
+ 退出：托盘右键"退出"，或控制台『退出程序』；紧急时 Ctrl+Alt+Del -> 任务管理器结束 powershell。
  建议先用 selfcheck.ps1 实测你机器上 AI 用的截图路径是否豁免成功。
  需要 Windows 10 2004 (build 19041) 及以上。
 =============================================================================
@@ -58,10 +58,12 @@ param(
     # 只屏蔽键盘、放行鼠标：等价于 -BlockMouse:$false -BlockTouchpad:$false -EatClicks:$false
     # 前提是必须设了密码，否则键盘根本不会被吞（见 InputBlocker.KbProc 的防呆兜底）
     [switch]$KeyboardOnly,
+    # 启动时只驻留托盘、不显示控制台（兼容旧用法；默认会显示控制台）
     [switch]$StartHidden,
     [switch]$SelfTest,
     [switch]$CompileOnly,
     [switch]$HideConsole,
+    # 兼容参数：现在启动默认就显示控制台，此参数等价于默认行为
     [switch]$Settings,
     [switch]$FixTouchpad,
     [switch]$ScanRemote,
@@ -1043,10 +1045,57 @@ public class ModernInput : Panel
     }
 }
 
+public class ModernBadge : Control
+{
+    public string Glyph = "隐";
+
+    public ModernBadge()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        BackColor = UiTheme.Bg;
+        Size = new Size(46, 46);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
+        UiDraw.FillRound(e.Graphics, r, 13, UiTheme.Accent);
+        TextRenderer.DrawText(e.Graphics, Glyph, UiTheme.FontBold(17f), r, Color.White,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+    }
+}
+
+public class ModernPill : Control
+{
+    public Color Fill = UiTheme.TrackOff;
+
+    public ModernPill()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        BackColor = UiTheme.Bg;
+        Size = new Size(112, 26);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
+        UiDraw.FillRound(e.Graphics, r, Height / 2, Fill);
+        bool muted = (Fill.ToArgb() == UiTheme.TrackOff.ToArgb());
+        Color textColor = muted ? UiTheme.Muted : Color.White;
+        TextRenderer.DrawText(e.Graphics, Text, UiTheme.FontBold(8.5f), r, textColor,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+    }
+}
+
+// 主界面（控制台）：程序启动后显示的主窗口。
+// 托盘只保留「打开控制台 / 开始遮罩… / 退出」，其余功能全部收在这个窗口里。
 public class ControlPanelForm : Form
 {
-    private Label _statusLabel;
-    private Label _statusDetail;
+    private ModernPill _statusPill;
     private ModernButton _primaryButton;
 
     private ModernSegment _segMaintenance;
@@ -1069,6 +1118,8 @@ public class ControlPanelForm : Form
     private Label _pwdLabel;
     private ModernButton _clearPwdButton;
     private ModernInput _hotkeyInput;
+    private Label _remoteStatus;
+    private Label _footerHint;
 
     private System.Windows.Forms.Timer _statusTimer;
     private System.Windows.Forms.Timer _textSaveTimer;
@@ -1078,8 +1129,8 @@ public class ControlPanelForm : Form
 
     public ControlPanelForm()
     {
-        Text = "隐私屏 - 控制面板";
-        ClientSize = new Size(640, 690);
+        Text = "隐私屏 · 控制台";
+        ClientSize = new Size(940, 636);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -1092,11 +1143,12 @@ public class ControlPanelForm : Form
         _tips = new ToolTip();
 
         BuildHeader();
-        BuildStatusCard();
-        BuildModeCard();
+        BuildMaskCard();
         BuildTextCard();
         BuildOptionsCard();
+        BuildRemoteCard();
         BuildAuthCard();
+        BuildToolsCard();
         BuildFooter();
 
         _statusTimer = new System.Windows.Forms.Timer();
@@ -1129,6 +1181,19 @@ public class ControlPanelForm : Form
         catch { }
     }
 
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        // 关闭主界面 = 收起到托盘继续运行；真正退出走『退出程序』或托盘『退出』
+        if (e.CloseReason == CloseReason.UserClosing && !PrivacyEngine.IsShuttingDown)
+        {
+            e.Cancel = true;
+            Hide();
+            PrivacyEngine.ShowTrayHint();
+            return;
+        }
+        base.OnFormClosing(e);
+    }
+
     private Label MakeLabel(Control parent, string text, int x, int y, int w, int h, Font font, Color color)
     {
         Label l = new Label();
@@ -1143,52 +1208,24 @@ public class ControlPanelForm : Form
         return l;
     }
 
-    private ModernCard MakeCard(int x, int y, int w, int h)
+    private ModernCard MakeCard(int x, int y, int w, int h, string title)
     {
         ModernCard c = new ModernCard();
         c.SetBounds(x, y, w, h);
         Controls.Add(c);
+        MakeLabel(c, title, 18, 8, w - 36, 22, UiTheme.FontBold(10.5f), UiTheme.Text);
         return c;
     }
 
-    private void BuildHeader()
+    private ModernButton MakeButton(Control parent, string text, int x, int y, int w, int h)
     {
-        Label title = new Label();
-        title.Text = "隐私屏控制台";
-        title.Location = new Point(20, 14);
-        title.Size = new Size(320, 30);
-        title.Font = UiTheme.FontBold(15.5f);
-        title.ForeColor = UiTheme.Text;
-        title.BackColor = UiTheme.Bg;
-        Controls.Add(title);
-
-        Label sub = new Label();
-        sub.Text = "全屏遮罩 · 截图豁免 · 真实输入屏蔽";
-        sub.Location = new Point(20, 44);
-        sub.Size = new Size(380, 20);
-        sub.Font = UiTheme.FontRegular(8.5f);
-        sub.ForeColor = UiTheme.Muted;
-        sub.BackColor = UiTheme.Bg;
-        Controls.Add(sub);
-
-        _primaryButton = new ModernButton();
-        _primaryButton.Primary = true;
-        _primaryButton.Font = UiTheme.FontBold(10.5f);
-        _primaryButton.SetBounds(452, 18, 168, 40);
-        _primaryButton.Click += delegate
-        {
-            if (PrivacyEngine.IsShown) PrivacyEngine.StopWithConfirm();
-            else PrivacyEngine.StartWithConfirm();
-            RefreshFromEngine();
-        };
-        Controls.Add(_primaryButton);
-    }
-
-    private void BuildStatusCard()
-    {
-        ModernCard card = MakeCard(20, 68, 600, 68);
-        _statusLabel = MakeLabel(card, "● 未遮罩", 18, 12, 280, 28, UiTheme.FontBold(13f), UiTheme.Muted);
-        _statusDetail = MakeLabel(card, "", 18, 40, 564, 18, UiTheme.FontRegular(8.5f), UiTheme.Muted);
+        ModernButton b = new ModernButton();
+        b.Text = text;
+        b.Font = UiTheme.FontRegular(9f);
+        b.SetBounds(x, y, w, h);
+        b.AccessibleName = text;
+        parent.Controls.Add(b);
+        return b;
     }
 
     private ModernSegment MakeSegment(ModernCard card, string text, string mode, int x, int y, int w)
@@ -1198,57 +1235,14 @@ public class ControlPanelForm : Form
         s.Value = mode;
         s.Tag = mode;
         s.AccessibleName = text;
-        s.Font = UiTheme.FontRegular(9.5f);
+        s.Font = UiTheme.FontRegular(9f);
         s.SetBounds(x, y, w, 32);
         s.SelectedChanged += SegmentChanged;
         card.Controls.Add(s);
         return s;
     }
 
-    private void BuildModeCard()
-    {
-        ModernCard card = MakeCard(20, 146, 600, 112);
-        MakeLabel(card, "遮罩模式", 18, 10, 200, 20, UiTheme.FontBold(9.5f), UiTheme.Text);
-
-        _segMaintenance = MakeSegment(card, "维护伪装", "maintenance", 18, 34, 132);
-        _segBlack = MakeSegment(card, "纯黑屏", "black", 158, 34, 132);
-        _segLockstyle = MakeSegment(card, "锁屏伪装", "lockstyle", 298, 34, 132);
-        _segImage = MakeSegment(card, "自定义图片", "image", 438, 34, 132);
-
-        ModernButton pick = new ModernButton();
-        pick.Text = "选择图片…";
-        pick.Font = UiTheme.FontRegular(9f);
-        pick.SetBounds(18, 72, 104, 26);
-        pick.AccessibleName = "选择图片";
-        pick.Click += delegate
-        {
-            // 每次都弹选择框：选过一次后也能从这里换图（UseImageFile 内部负责切模式/保存/刷新）
-            if (!PrivacyEngine.PickImageFile()) return;
-            RefreshFromEngine();
-        };
-        card.Controls.Add(pick);
-
-        _imageLabel = MakeLabel(card, "（未选择图片）", 132, 76, 450, 18, UiTheme.FontRegular(8.5f), UiTheme.Muted);
-        _imageLabel.AutoEllipsis = true;
-    }
-
-    private void BuildTextCard()
-    {
-        ModernCard card = MakeCard(20, 268, 600, 118);
-        MakeLabel(card, "自定义文字", 18, 10, 200, 20, UiTheme.FontBold(9.5f), UiTheme.Text);
-
-        _textInput = new ModernInput(true);
-        _textInput.SetBounds(18, 32, 564, 62);
-        _textInput.Box.Tag = "CustomText";
-        _textInput.Box.AccessibleName = "自定义文字";
-        _textInput.Box.TextChanged += TextChangedHandler;
-        card.Controls.Add(_textInput);
-
-        MakeLabel(card, "仅维护伪装 / 锁屏伪装生效；用 | 或回车分行，停止输入约半秒自动保存",
-            18, 98, 564, 16, UiTheme.FontRegular(8.5f), UiTheme.Muted);
-    }
-
-    private ModernToggle MakeToggleRow(ModernCard card, string text, string key, int x, int y)
+    private ModernToggle MakeToggleRow(ModernCard card, string text, string key, int x, int y, int labelW)
     {
         ModernToggle t = new ModernToggle();
         t.Tag = key;
@@ -1259,8 +1253,8 @@ public class ControlPanelForm : Form
 
         Label l = new Label();
         l.Text = text;
-        l.Location = new Point(x + 54, y + 2);
-        l.Size = new Size(226, 20);
+        l.Location = new Point(x + 54, y + 1);
+        l.Size = new Size(labelW, 22);
         l.AutoSize = false;
         l.ForeColor = UiTheme.Text;
         l.BackColor = UiTheme.Card;
@@ -1271,81 +1265,153 @@ public class ControlPanelForm : Form
         return t;
     }
 
+    private void BuildHeader()
+    {
+        ModernBadge badge = new ModernBadge();
+        badge.SetBounds(24, 18, 46, 46);
+        Controls.Add(badge);
+
+        MakeLabel(this, "隐私屏", 86, 14, 300, 36, UiTheme.FontBold(18f), UiTheme.Text);
+        MakeLabel(this, "截图豁免遮罩 · 真实输入屏蔽 · AI 与调试输出不受影响",
+            88, 50, 560, 22, UiTheme.FontRegular(9f), UiTheme.Muted);
+
+        _statusPill = new ModernPill();
+        _statusPill.Tag = "StatusPill";
+        _statusPill.SetBounds(700, 20, 112, 26);
+        _statusPill.Text = "○ 未遮罩";
+        _statusPill.AccessibleName = "遮罩状态";
+        Controls.Add(_statusPill);
+
+        _primaryButton = new ModernButton();
+        _primaryButton.Tag = "PrimaryAction";
+        _primaryButton.Primary = true;
+        _primaryButton.Font = UiTheme.FontBold(10.5f);
+        _primaryButton.SetBounds(700, 52, 196, 38);
+        _primaryButton.AccessibleName = "开始或停止遮罩";
+        _primaryButton.Click += delegate
+        {
+            if (PrivacyEngine.IsShown) PrivacyEngine.StopWithConfirm();
+            else PrivacyEngine.StartWithConfirm();
+            RefreshFromEngine();
+        };
+        Controls.Add(_primaryButton);
+    }
+
+    private void BuildMaskCard()
+    {
+        ModernCard card = MakeCard(24, 100, 444, 150, "遮罩模式");
+        _segMaintenance = MakeSegment(card, "维护伪装", "maintenance", 18, 34, 100);
+        _segBlack = MakeSegment(card, "纯黑屏", "black", 126, 34, 100);
+        _segLockstyle = MakeSegment(card, "锁屏伪装", "lockstyle", 234, 34, 100);
+        _segImage = MakeSegment(card, "自定义图片", "image", 342, 34, 100);
+
+        ModernButton pick = MakeButton(card, "选择图片…", 18, 74, 104, 26);
+        pick.Click += delegate { PrivacyEngine.PickImageFile(); RefreshFromEngine(); };
+
+        _imageLabel = MakeLabel(card, "（未选择图片）", 130, 77, 300, 20, UiTheme.FontRegular(8.5f), UiTheme.Muted);
+        _imageLabel.AutoEllipsis = true;
+        MakeLabel(card, "选图后自动切到图片模式并保存，重启后保持。",
+            18, 108, 408, 16, UiTheme.FontRegular(8f), UiTheme.Muted);
+    }
+
+    private void BuildTextCard()
+    {
+        ModernCard card = MakeCard(24, 260, 444, 118, "自定义文字");
+        _textInput = new ModernInput(true);
+        _textInput.SetBounds(18, 32, 408, 52);
+        _textInput.Box.Tag = "CustomText";
+        _textInput.Box.AccessibleName = "自定义文字";
+        _textInput.Box.TextChanged += TextChangedHandler;
+        card.Controls.Add(_textInput);
+
+        MakeLabel(card, "仅维护伪装 / 锁屏伪装显示；用 | 或回车分行；停止输入约半秒自动保存。",
+            18, 90, 408, 16, UiTheme.FontRegular(8f), UiTheme.Muted);
+    }
+
     private void BuildOptionsCard()
     {
-        ModernCard card = MakeCard(20, 396, 600, 152);
-        MakeLabel(card, "屏蔽与显示", 18, 8, 200, 20, UiTheme.FontBold(9.5f), UiTheme.Text);
-
-        _blockMouse = MakeToggleRow(card, "屏蔽鼠标（AI 注入放行）", "BlockMouse", 18, 34);
-        _blockTouchpad = MakeToggleRow(card, "屏蔽触控板 / 手势", "BlockTouchpad", 18, 62);
-        _eatClicks = MakeToggleRow(card, "吞掉点击", "EatClicks", 18, 90);
-        _dim = MakeToggleRow(card, "压亮度", "DimBrightness", 18, 118);
-
-        _antiBurn = MakeToggleRow(card, "防烧屏（20 秒漂移）", "AntiBurn", 318, 34);
-        _screenOff = MakeToggleRow(card, "物理灭屏（需密码）", "ScreenOff", 318, 62);
-        _remoteDetect = MakeToggleRow(card, "检测远程控制", "RemoteDetect", 318, 90);
-        _remoteHide = MakeToggleRow(card, "被控时自动收起遮罩", "RemoteHideOverlay", 318, 118);
+        ModernCard card = MakeCard(24, 388, 444, 160, "屏蔽与显示");
+        _blockMouse = MakeToggleRow(card, "屏蔽鼠标（AI 放行）", "BlockMouse", 18, 30, 152);
+        _blockTouchpad = MakeToggleRow(card, "屏蔽触控板 / 手势", "BlockTouchpad", 18, 66, 152);
+        _eatClicks = MakeToggleRow(card, "吞掉点击", "EatClicks", 18, 102, 152);
+        _dim = MakeToggleRow(card, "压亮度", "DimBrightness", 232, 30, 150);
+        _antiBurn = MakeToggleRow(card, "防烧屏（20s 漂移）", "AntiBurn", 232, 66, 150);
+        _screenOff = MakeToggleRow(card, "物理灭屏（需密码）", "ScreenOff", 232, 102, 150);
+        MakeLabel(card, "屏蔽鼠标 / 灭屏需先设置密码；触控板设备模式会直接禁用设备。",
+            18, 132, 408, 16, UiTheme.FontRegular(8f), UiTheme.Muted);
 
         _tips.SetToolTip(_blockMouse, "需要先设置密码：否则屏蔽后再也没有解锁方式。");
         _tips.SetToolTip(_screenOff, "需要先设置密码：灭屏后只能靠密码点亮并解锁。");
-        _tips.SetToolTip(_antiBurn, "纯黑屏/图片/灭屏模式下不可用（位移会破坏画面）。");
-        _tips.SetToolTip(_remoteHide, "依赖『检测远程控制』。");
+        _tips.SetToolTip(_antiBurn, "纯黑屏 / 图片 / 灭屏模式下不可用（位移会破坏画面）。");
+        _tips.SetToolTip(_blockTouchpad, "设备模式：直接禁用触控板设备，指针与三/四指手势全部失效。");
+    }
+
+    private void BuildRemoteCard()
+    {
+        ModernCard card = MakeCard(488, 100, 428, 144, "远程控制");
+        _remoteDetect = MakeToggleRow(card, "检测远程控制", "RemoteDetect", 18, 30, 180);
+        _remoteHide = MakeToggleRow(card, "被控时自动收起遮罩", "RemoteHideOverlay", 18, 66, 180);
+
+        _remoteStatus = MakeLabel(card, "", 18, 96, 392, 18, UiTheme.FontRegular(8f), UiTheme.Muted);
+        _remoteStatus.AutoEllipsis = true;
+
+        ModernButton test = MakeButton(card, "立即检测一次", 18, 116, 108, 24);
+        test.Click += delegate { PrivacyEngine.TestRemoteNow(); RefreshFromEngine(); };
+        MakeLabel(card, "结果写入日志", 132, 120, 200, 18, UiTheme.FontRegular(8f), UiTheme.Muted);
     }
 
     private void BuildAuthCard()
     {
-        ModernCard card = MakeCard(20, 558, 600, 76);
-        MakeLabel(card, "密码与热键", 18, 6, 200, 18, UiTheme.FontBold(9.5f), UiTheme.Text);
+        ModernCard card = MakeCard(488, 254, 428, 170, "密码与热键");
+        _pwdLabel = MakeLabel(card, "", 18, 26, 392, 18, UiTheme.FontRegular(8.5f), UiTheme.Muted);
 
-        _pwdLabel = MakeLabel(card, "", 18, 26, 290, 18, UiTheme.FontRegular(8.5f), UiTheme.Muted);
-
-        ModernButton pwdBtn = new ModernButton();
-        pwdBtn.Text = "修改密码…";
-        pwdBtn.Font = UiTheme.FontRegular(9f);
-        pwdBtn.SetBounds(18, 44, 100, 26);
+        ModernButton pwdBtn = MakeButton(card, "修改密码…", 18, 48, 100, 26);
         pwdBtn.Click += delegate { PrivacyEngine.ChangePasswordDialog(); RefreshFromEngine(); };
-        card.Controls.Add(pwdBtn);
 
-        _clearPwdButton = new ModernButton();
-        _clearPwdButton.Text = "关闭密码";
-        _clearPwdButton.Font = UiTheme.FontRegular(9f);
-        _clearPwdButton.SetBounds(126, 44, 90, 26);
+        _clearPwdButton = MakeButton(card, "关闭密码", 126, 48, 90, 26);
         _clearPwdButton.Click += delegate { PrivacyEngine.ClearPassword(); RefreshFromEngine(); };
-        card.Controls.Add(_clearPwdButton);
 
-        MakeLabel(card, "切换热键", 318, 49, 66, 18, UiTheme.FontRegular(8.5f), UiTheme.Muted);
-
+        MakeLabel(card, "切换热键", 18, 88, 60, 18, UiTheme.FontRegular(8.5f), UiTheme.Muted);
         _hotkeyInput = new ModernInput(false);
-        _hotkeyInput.SetBounds(388, 40, 140, 30);
+        _hotkeyInput.SetBounds(84, 82, 220, 30);
         _hotkeyInput.Box.Tag = "HotkeyInput";
         _hotkeyInput.Box.AccessibleName = "切换热键";
         card.Controls.Add(_hotkeyInput);
 
-        ModernButton apply = new ModernButton();
-        apply.Text = "应用";
-        apply.Font = UiTheme.FontRegular(9f);
-        apply.SetBounds(536, 42, 46, 26);
+        ModernButton apply = MakeButton(card, "应用", 312, 84, 64, 26);
         apply.Click += ApplyHotkeyClick;
-        card.Controls.Add(apply);
+
+        MakeLabel(card, "示例：Ctrl+Shift+Alt+F12；设了密码时，遮罩中按它不会收起。",
+            18, 128, 392, 16, UiTheme.FontRegular(8f), UiTheme.Muted);
     }
 
-    private ModernButton MakeFooterButton(string text, int x, int y, int w, EventHandler onClick)
+    private void BuildToolsCard()
     {
-        ModernButton b = new ModernButton();
-        b.Text = text;
-        b.Font = UiTheme.FontRegular(9f);
-        b.SetBounds(x, y, w, 28);
-        b.Click += onClick;
-        Controls.Add(b);
-        return b;
+        ModernCard card = MakeCard(488, 434, 428, 114, "工具");
+        ModernButton log = MakeButton(card, "打开日志", 18, 30, 120, 28);
+        log.Click += delegate { PrivacyEngine.OpenPath(PrivacyEngine.LogPath); };
+
+        ModernButton dir = MakeButton(card, "打开程序目录", 146, 30, 120, 28);
+        dir.Click += delegate { PrivacyEngine.OpenPath(PrivacyEngine.AppDir); };
+
+        ModernButton refresh = MakeButton(card, "刷新状态", 18, 64, 120, 28);
+        refresh.Click += delegate { RefreshFromEngine(); };
+
+        ModernButton readme = MakeButton(card, "使用说明", 146, 64, 120, 28);
+        readme.Click += delegate { PrivacyEngine.OpenPath(Path.Combine(PrivacyEngine.AppDir, "README.md")); };
+
+        MakeLabel(card, "日志文件：隐私屏日志.txt（最近的操作与异常都记在这里）",
+            18, 94, 392, 16, UiTheme.FontRegular(8f), UiTheme.Muted);
     }
 
     private void BuildFooter()
     {
-        MakeFooterButton("打开日志", 20, 646, 96, delegate { PrivacyEngine.OpenPath(PrivacyEngine.LogPath); });
-        MakeFooterButton("打开程序目录", 124, 646, 110, delegate { PrivacyEngine.OpenPath(PrivacyEngine.AppDir); });
-        MakeFooterButton("刷新状态", 242, 646, 96, delegate { RefreshFromEngine(); });
-        MakeFooterButton("关闭", 500, 646, 100, delegate { Close(); });
+        _footerHint = MakeLabel(this, "", 24, 560, 700, 20, UiTheme.FontRegular(8.5f), UiTheme.Muted);
+        MakeLabel(this, "v2 · 关闭窗口 = 收起到托盘；遮罩期间直接敲密码解锁（不用回车）",
+            24, 584, 640, 18, UiTheme.FontRegular(8f), UiTheme.Muted);
+
+        ModernButton exit = MakeButton(this, "退出程序", 776, 558, 140, 30);
+        exit.Click += delegate { PrivacyEngine.ExitApplication(); };
     }
 
     // 从引擎拉取当前值填回控件。_loading 期间不触发业务逻辑，避免自己改自己。
@@ -1389,14 +1455,17 @@ public class ControlPanelForm : Form
     {
         if (IsDisposed) return;
         bool shown = PrivacyEngine.IsShown;
-        _statusLabel.Text = shown ? "● 遮罩中" : "● 未遮罩";
-        _statusLabel.ForeColor = shown ? UiTheme.Success : UiTheme.Muted;
 
-        string line = "模式：" + PrivacyEngine.ModeLabel(PrivacyEngine.Mode)
+        _statusPill.Text = shown ? "● 遮罩中" : "○ 未遮罩";
+        _statusPill.Fill = shown ? UiTheme.Success : UiTheme.TrackOff;
+        _statusPill.Invalidate();
+
+        _primaryButton.Text = shown ? "停止遮罩…" : "开始遮罩…";
+        _footerHint.Text = "模式：" + PrivacyEngine.ModeLabel(PrivacyEngine.Mode)
             + "   ·   解锁：" + (string.IsNullOrEmpty(PrivacyEngine.Password) ? "按热键收起" : "输入密码")
-            + "   ·   远程：" + (PrivacyEngine.RemoteActive ? "正在被控" : "未连接");
-        _statusDetail.Text = line;
-        _primaryButton.Text = shown ? "停止遮罩" : "开始遮罩";
+            + "   ·   远程：" + (PrivacyEngine.RemoteActive ? "正在被控" : "未连接")
+            + "   ·   热键：" + PrivacyEngine.Hotkey;
+        _remoteStatus.Text = PrivacyEngine.RemoteStatusText;
 
         bool hasPwd = !string.IsNullOrEmpty(PrivacyEngine.Password);
         _blockMouse.Enabled = hasPwd;
@@ -1405,6 +1474,12 @@ public class ControlPanelForm : Form
         _antiBurn.Enabled = !(PrivacyEngine.Mode == "black" || PrivacyEngine.Mode == "image" || PrivacyEngine.ScreenOff);
         _dim.Enabled = !PrivacyEngine.ScreenOff;
         _remoteHide.Enabled = PrivacyEngine.RemoteDetect;
+        _tips.SetToolTip(_blockMouse, hasPwd
+            ? "真人的鼠标点击 / 滚轮被吞掉；AI 注入的鼠标输入保持有效。"
+            : "需要先设置密码：否则屏蔽后再也没有解锁方式。");
+        _tips.SetToolTip(_screenOff, hasPwd
+            ? "遮罩显示时同时关闭显示器电源；点按键盘或动鼠标即可点亮并解锁。"
+            : "需要先设置密码：灭屏后只能靠密码点亮并解锁。");
     }
 
     private void SegmentChanged(object sender, EventArgs e)
@@ -1962,6 +2037,9 @@ public static class PrivacyEngine
     private static System.Windows.Forms.Timer _remoteTimer;
     private static Control _uiInvoker;
     private static bool _remoteActive = false;
+    public static string RemoteStatusText = "尚未检测";
+    private static bool _shuttingDown = false;
+    public static bool IsShuttingDown { get { return _shuttingDown; } }
     private static bool _remoteForced = false;
     private static bool _hiddenByRemote = false;
     private static int _inactiveStreak = 0;
@@ -2067,15 +2145,15 @@ public static class PrivacyEngine
         StartUiWatchdog();
         try { _uiInvoker = new Control(); IntPtr h = _uiInvoker.Handle; } catch { }   // 供后台线程切回 UI 线程用
         Stopwatch swAll = Stopwatch.StartNew();
-        if (startHidden) Log("-StartHidden 已不再需要：启动后一律先不遮罩，由托盘『开始遮罩…』手动开始。");
+        if (startHidden) Log("-StartHidden：本次不显示控制台，只驻留托盘。");
         // 进程退出兜底：无论怎么退出，都把触控板恢复回来（最多等 1.5 秒，不无限卡住）
         EnsureProcessExitHandler();
         StepTime("设置托盘图标", delegate { SetupTray(); });
         StepTime("注册热键", delegate { SetupHotkey(Hotkey); });
         StepTime("远程检测初始化", delegate { StartRemoteWatch(); });
-        Log("启动流程完成，共 " + swAll.ElapsedMilliseconds + "ms（当前未遮罩，等待托盘『开始遮罩…』）。");
-        Log("提示：开始遮罩前会要求确认一次密码并显示解锁方式；遮罩后只能靠输入密码解锁。");
-        if (openPanel) ShowSettingsPanel();
+        Log("启动流程完成，共 " + swAll.ElapsedMilliseconds + "ms（当前未遮罩" + (startHidden ? "；仅驻留托盘" : "；控制台已打开") + "）。");
+        Log("提示：托盘只保留『打开控制台 / 开始遮罩… / 退出』；开始遮罩前会确认一次密码并提示解锁方式。");
+        if (!startHidden) StepTime("显示控制台", delegate { ShowSettingsPanel(); });
         Application.Run();
     }
 
@@ -2221,6 +2299,7 @@ public static class PrivacyEngine
 
     private static void HandleDetection(bool detected, string why)
     {
+        RemoteStatusText = (detected ? "被控中" : "未检测到") + (string.IsNullOrEmpty(why) ? "" : " · " + why);
         if (_remoteForced || detected)
         {
             _inactiveStreak = 0;
@@ -2257,6 +2336,7 @@ public static class PrivacyEngine
 
     private static void ApplyRemoteState(bool active, string why)
     {
+        RemoteStatusText = (active ? "被控中" : "未连接") + (string.IsNullOrEmpty(why) ? "" : " · " + why);
         if (active == _remoteActive) return;
         _remoteActive = active;
 
@@ -2439,8 +2519,8 @@ public static class PrivacyEngine
     {
         if (ConfirmStartCore(ConfirmPasswordForStart, ShowUnlockHint))
         {
-            // 控制面板不是 TopMost：开始遮罩时自动收起，避免被全屏遮罩盖住后无法操作
-            CloseSettingsPanel();
+            // 主界面不是 TopMost：开始遮罩时只隐藏（不销毁），避免被全屏遮罩盖住
+            HideSettingsPanel();
             Show();
         }
     }
@@ -2451,6 +2531,37 @@ public static class PrivacyEngine
         {
             try { _panel.Close(); } catch { }
         }
+    }
+
+    public static void HideSettingsPanel()
+    {
+        if (_panel == null || _panel.IsDisposed) return;
+        try { _panel.Hide(); } catch (Exception ex) { Log("隐藏控制台失败：" + ex.Message); }
+    }
+
+    /// <summary>诊断用：立刻跑一次远程检测（结果写控制台状态与日志）。</summary>
+    public static void TestRemoteNow()
+    {
+        Log("远程检测：手动触发一次检测。");
+        PollRemote();
+    }
+
+    /// <summary>主界面收起时提示：程序还在后台跑，别以为退了。</summary>
+    public static void ShowTrayHint()
+    {
+        if (_tray == null) return;
+        try
+        {
+            _tray.ShowBalloonTip(3000, "隐私屏仍在运行",
+                "窗口已收起到托盘：双击托盘图标打开控制台，右键『退出』结束程序。", ToolTipIcon.Info);
+        }
+        catch { }
+    }
+
+    public static void ExitApplication()
+    {
+        Log("控制台：用户点击『退出程序』。");
+        Shutdown();
     }
 
     /// <summary>（托盘）停止遮罩：先输入密码确认，避免旁人点一下就关掉。</summary>
@@ -2790,7 +2901,7 @@ public static class PrivacyEngine
         _tray.Visible = true;
         _menu = BuildMenu();
         _tray.ContextMenuStrip = _menu;
-        _tray.DoubleClick += delegate { Toggle(); };
+        _tray.DoubleClick += delegate { ShowSettingsPanel(); };
     }
 
     private static readonly Font BoldFont = new Font(SystemFonts.MenuFont, FontStyle.Bold);
@@ -2799,150 +2910,33 @@ public static class PrivacyEngine
     {
         ContextMenuStrip menu = new ContextMenuStrip();
 
-        // 状态行：一眼看清当前是否在遮罩
-        ToolStripMenuItem status = new ToolStripMenuItem(IsShown ? "● 遮罩中 · 输入密码解锁" : "○ 未遮罩 · 点击下方开始");
-        status.Enabled = false;
+        // 主界面之外的托盘只放三件事：打开控制台 / 开始或停止遮罩 / 退出
+        ToolStripMenuItem console = new ToolStripMenuItem("打开控制台");
+        console.Font = BoldFont;
+        console.Click += delegate { ShowSettingsPanel(); };
+        menu.Items.Add(console);
 
-        // 主操作：同一时间只显示一个
-        ToolStripMenuItem primary;
         if (IsShown)
         {
-            primary = new ToolStripMenuItem("停止遮罩…");
-            primary.Click += delegate { StopWithConfirm(); };
+            ToolStripMenuItem stop = new ToolStripMenuItem("停止遮罩…");
+            stop.Click += delegate { StopWithConfirm(); };
+            menu.Items.Add(stop);
         }
         else
         {
-            primary = new ToolStripMenuItem("开始遮罩…（先确认密码）");
-            primary.Font = BoldFont;
-            primary.Click += delegate { StartWithConfirm(); };
+            ToolStripMenuItem start = new ToolStripMenuItem("开始遮罩…（先确认密码）");
+            start.Click += delegate { StartWithConfirm(); };
+            menu.Items.Add(start);
         }
 
-        // 遮罩模式
-        ToolStripMenuItem modeMenu = new ToolStripMenuItem("遮罩模式");
-        string[] modeNames = { "maintenance", "black", "lockstyle", "image" };
-        string[] modeLabels = { "维护伪装", "纯黑屏", "锁屏伪装", "自定义图片…" };
-        for (int i = 0; i < modeNames.Length; i++)
-        {
-            string m = modeNames[i];
-            string label = modeLabels[i];
-            ToolStripMenuItem mi = new ToolStripMenuItem(label);
-            mi.Checked = (Mode == m);
-            mi.Click += delegate
-            {
-                // 图片模式先选图：SetMode 会校验文件是否可用，缺图自动回退纯黑屏
-                if (m == "image" && !PickImageFile()) return;
-                if (!SetMode(m)) RebuildMenu();
-            };
-            modeMenu.DropDownItems.Add(mi);
-        }
-        if (Mode == "image" && !string.IsNullOrEmpty(ImagePath))
-        {
-            ToolStripMenuItem imageInfo = new ToolStripMenuItem("当前图片：" + Path.GetFileName(ImagePath));
-            imageInfo.Enabled = false;
-            modeMenu.DropDownItems.Add(imageInfo);
-        }
+        menu.Items.Add(new ToolStripSeparator());
 
-        // 屏蔽与显示
-        ToolStripMenuItem opts = new ToolStripMenuItem("屏蔽与显示");
-
-        ToolStripMenuItem antiBurnItem = MakeToggle("防烧屏", AntiBurn, delegate(bool v) { return SetAntiBurn(v); });
-        if (Mode == "black" || Mode == "image")
-        {
-            antiBurnItem.Enabled = false;
-            antiBurnItem.ToolTipText = "纯黑屏/图片模式下不可用：位移会破坏画面。";
-        }
-        opts.DropDownItems.Add(antiBurnItem);
-
-        ToolStripMenuItem blockMouseItem = MakeToggle("屏蔽鼠标", BlockMouse, delegate(bool v) { return SetBlockMouse(v); });
-        if (string.IsNullOrEmpty(Password))
-        {
-            blockMouseItem.Enabled = false;
-            blockMouseItem.ToolTipText = "先设置密码才能开启鼠标屏蔽，否则遮罩后就无法解锁。";
-        }
-        opts.DropDownItems.Add(blockMouseItem);
-
-        opts.DropDownItems.Add(MakeToggle("屏蔽触控板", BlockTouchpad, delegate(bool v) { return SetBlockTouchpad(v); }));
-
-        opts.DropDownItems.Add(MakeToggle("吞掉点击", EatClicks, delegate(bool v) { return SetEatClicks(v); }));
-
-        ToolStripMenuItem screenOffItem = MakeToggle("灭屏", ScreenOff, delegate(bool v) { return SetScreenOff(v); });
-        if (string.IsNullOrEmpty(Password))
-        {
-            screenOffItem.Enabled = false;
-            screenOffItem.ToolTipText = "先设置密码才能开启灭屏，否则黑屏后没有解锁方式。";
-        }
-        opts.DropDownItems.Add(screenOffItem);
-
-        ToolStripMenuItem dimItem = MakeToggle("压亮度", DimBrightness, delegate(bool v) { return SetDimBrightness(v); });
-        if (ScreenOff)
-        {
-            dimItem.Enabled = false;
-            dimItem.ToolTipText = "灭屏开启时压亮度无意义，请先关闭灭屏。";
-        }
-        opts.DropDownItems.Add(dimItem);
-        ToolStripMenuItem remoteMenu = new ToolStripMenuItem("远程控制");
-        remoteMenu.DropDownItems.Add(MakeToggle("检测远程控制", RemoteDetect, delegate(bool v) { return SetRemoteDetect(v); }));
-        ToolStripMenuItem remoteHideItem = MakeToggle("被控时自动收起遮罩", RemoteHideOverlay, delegate(bool v) { return SetRemoteHideOverlay(v); });
-        if (!RemoteDetect)
-        {
-            remoteHideItem.Enabled = false;
-            remoteHideItem.ToolTipText = "依赖『检测远程控制』：请先开启远程检测。";
-        }
-        remoteMenu.DropDownItems.Add(remoteHideItem);
-        ToolStripMenuItem pollNow = new ToolStripMenuItem("立即检测一次（结果写入日志）");
-        pollNow.Click += delegate { Log("手动触发远程检测。"); PollRemote(); };
-        remoteMenu.DropDownItems.Add(new ToolStripSeparator());
-        remoteMenu.DropDownItems.Add(pollNow);
-
-        // 密码与热键
-        ToolStripMenuItem secMenu = new ToolStripMenuItem("密码与热键");
-        ToolStripMenuItem changePwd = new ToolStripMenuItem("修改密码…");
-        changePwd.Click += delegate { ChangePasswordDialog(); };
-        ToolStripMenuItem clearPwd = new ToolStripMenuItem("关闭密码");
-        clearPwd.Enabled = !string.IsNullOrEmpty(Password);
-        clearPwd.Click += delegate { ClearPassword(); };
-        ToolStripMenuItem changeHotkey = new ToolStripMenuItem("修改切换热键…");
-        changeHotkey.Click += delegate { ChangeHotkeyDialog(); };
-        ToolStripMenuItem hotkeyInfo = new ToolStripMenuItem("当前热键：" + Hotkey);
-        hotkeyInfo.Enabled = false;
-        secMenu.DropDownItems.Add(changePwd);
-        secMenu.DropDownItems.Add(clearPwd);
-        secMenu.DropDownItems.Add(new ToolStripSeparator());
-        secMenu.DropDownItems.Add(changeHotkey);
-        secMenu.DropDownItems.Add(hotkeyInfo);
-
-        // 工具
-        ToolStripMenuItem toolsMenu = new ToolStripMenuItem("工具");
-        ToolStripMenuItem openPanel = new ToolStripMenuItem("打开设置界面…");
-        openPanel.Font = BoldFont;
-        openPanel.Click += delegate { ShowSettingsPanel(); };
-        ToolStripMenuItem openLog = new ToolStripMenuItem("打开运行日志");
-        openLog.Click += delegate { OpenPath(LogPath); };
-        ToolStripMenuItem openDir = new ToolStripMenuItem("打开程序目录");
-        openDir.Click += delegate { OpenPath(AppDir); };
-        toolsMenu.DropDownItems.Add(openPanel);
-        toolsMenu.DropDownItems.Add(new ToolStripSeparator());
-        toolsMenu.DropDownItems.Add(openLog);
-        toolsMenu.DropDownItems.Add(openDir);
-
-        // 退出
         ToolStripMenuItem exit = new ToolStripMenuItem("退出");
         exit.Click += delegate { Shutdown(); };
-
-        menu.Items.Add(status);
-        menu.Items.Add(primary);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(modeMenu);
-        menu.Items.Add(opts);
-        menu.Items.Add(remoteMenu);
-        menu.Items.Add(secMenu);
-        menu.Items.Add(toolsMenu);
-        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(exit);
 
         return menu;
     }
-
     private static ToolStripMenuItem MakeToggle(string label, bool current, Func<bool, bool> onToggle)
     {
         ToolStripMenuItem item = new ToolStripMenuItem(label);
@@ -3227,7 +3221,7 @@ public static class PrivacyEngine
             _panel.Show();
             _panel.Activate();
         }
-        catch (Exception ex) { Log("打开设置界面失败：" + ex.Message); }
+        catch (Exception ex) { Log("打开控制台失败：" + ex.Message); }
     }
 
     private static void RebuildMenu()
@@ -3388,7 +3382,7 @@ public static class PrivacyEngine
         uint mods, vk;
         if (!HotkeyParser.TryParse(spec, out mods, out vk))
         {
-            Log("热键格式无法识别: " + spec + "，本次仅可用托盘图标操作。");
+            Log("热键格式无法识别: " + spec + "，本次仅可用托盘图标或控制台操作。");
             return false;
         }
         // 先在新 host 上注册成功，再拆旧 host：注册失败时旧热键仍然有效
@@ -3488,6 +3482,7 @@ public static class PrivacyEngine
 
     private static void Shutdown()
     {
+        _shuttingDown = true;
         try { if (_remoteTimer != null) { _remoteTimer.Stop(); _remoteTimer.Dispose(); _remoteTimer = null; } } catch { }
         try { if (_panel != null && !_panel.IsDisposed) _panel.Close(); } catch { }
         Hide();
@@ -4027,7 +4022,7 @@ if (-not [PrivacyEngine]::TryAcquireSingleInstance()) {
     if ($Settings) {
         # 用户是想打开界面却没看到窗口：直接弹窗告诉他去托盘，而不是静默失败
         [System.Windows.Forms.MessageBox]::Show(
-            '隐私屏已经在运行。请右键点击托盘图标 -> 工具 -> 打开设置界面…',
+            '隐私屏已经在运行。请双击托盘图标，或右键托盘图标 ->『打开控制台』。',
             '隐私屏', [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
     }
@@ -4049,6 +4044,7 @@ Write-Host ''
 Write-Host '[隐私屏] 已启动（当前未遮罩）'
 Write-Host "  模式       : $Mode"
 Write-Host "  热键       : $([PrivacyEngine]::Hotkey) (显示/收起遮罩；设了密码时遮罩中按它不会收起)"
+if ($StartHidden) { Write-Host '  主界面     : 未打开（-StartHidden：只驻留托盘，双击托盘图标打开控制台）' } else { Write-Host '  主界面     : 已打开（关闭窗口 = 收起到托盘，不退出程序）' }
 if ($Password) { Write-Host "  密码       : 已设置（开始遮罩前会要求先输入一遍确认，遮罩中键入即可解锁）" }
 if ($Text) {
     if ($textFromFile) { Write-Host '  自定义文字 : 已从 遮罩文字.txt 读取' }
@@ -4070,7 +4066,7 @@ if ($RemoteDetect) {
 }
 if ($AntiBurn) { Write-Host '  防烧屏     : 开启（文字/画面每 20 秒轻微漂移 + 背景亮度微变）' }
 if ($HideConsole) { Write-Host '  隐藏窗口   : 开启（控制台窗口即将隐藏）' }
-Write-Host '  托盘图标   : 右键 → 『开始遮罩…』→ 输入密码确认 → 查看解锁方式 → 开始遮罩'
+Write-Host '  托盘图标   : 打开控制台 / 开始遮罩…（先输入密码确认）/ 退出'
 Write-Host "  运行日志   : $(Split-Path -Leaf $logFile)（记录钩子/触控板/远控/开关操作，排查用）"
 Write-Host ''
 Write-Host '紧急退出：Ctrl+Alt+Del -> 任务管理器 -> 结束 Windows PowerShell（该组合键不受屏蔽影响）'

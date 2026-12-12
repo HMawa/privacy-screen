@@ -387,18 +387,17 @@ try {
     Check '控制面板 USER 句柄无泄漏（15 轮）' (($pu2 - $pu1) -le 30) ("delta={0}" -f ($pu2 - $pu1))
 } catch { Check '控制面板句柄' $false $_.Exception.Message }
 
-# ---------- 8. 托盘菜单构建（新布局：状态行 + 单个主操作） ----------
+# ---------- 8. 托盘菜单构建（3 项：打开控制台 / 开始遮罩 / 退出） ----------
 try {
     $bm = [PrivacyEngine].GetMethod('BuildMenu', [System.Reflection.BindingFlags]'NonPublic,Static')
     Check 'BuildMenu 存在' ($null -ne $bm)
     if ($bm) {
         $menu = $bm.Invoke($null, @())
-        Check '托盘菜单条目数 >= 10' ($menu.Items.Count -ge 10) ("count={0}" -f $menu.Items.Count)
-        Check '第 1 项是状态行且禁用' ((-not $menu.Items[0].Enabled) -and ($menu.Items[0].Text -match '遮罩')) ("text={0}" -f $menu.Items[0].Text)
-        Check '第 2 项是主操作（开始/停止）' ($menu.Items[1].Text -match '开始遮罩|停止遮罩') ("text={0}" -f $menu.Items[1].Text)
-        $modeMenu = $menu.Items[3]
-        $modeTexts = @($modeMenu.DropDownItems | ForEach-Object { $_.Text })
-        Check '模式子菜单含图片入口' (@($modeTexts | Where-Object { $_ -like '自定义图片*' }).Count -eq 1) ("items=" + ($modeTexts -join ' | '))
+        Check '托盘菜单：4 项（3 选项 + 分隔线）' ($menu.Items.Count -eq 4) ("count={0}" -f $menu.Items.Count)
+        Check '第 1 项是打开控制台且加粗' (($menu.Items[0].Text -eq '打开控制台') -and $menu.Items[0].Font.Bold) ("text={0}" -f $menu.Items[0].Text)
+        Check '第 2 项是开始遮罩' ($menu.Items[1].Text -match '开始遮罩') ("text={0}" -f $menu.Items[1].Text)
+        Check '第 3 项是分隔线' ($menu.Items[2].GetType().Name -eq 'ToolStripSeparator')
+        Check '第 4 项是退出' ($menu.Items[3].Text -eq '退出')
         $menu.Dispose()
     }
 } catch { Check '托盘菜单' $false $_.Exception.Message }
@@ -435,7 +434,7 @@ try {
 try {
     $panel = New-Object ControlPanelForm
     $panel.RefreshFromEngine()
-    Check '控制面板可构造并刷新' ($panel.Text -match '控制面板')
+    Check '控制面板可构造并刷新' ($panel.Text -match '控制台')
     Check '控制面板控件齐全' ($panel.Controls.Count -ge 5) ("controls={0}" -f $panel.Controls.Count)
     $panel.Dispose()
 } catch { Check '图形界面控制面板' $false $_.Exception.Message }
@@ -469,6 +468,10 @@ try {
     }
 
     $panel = New-Object ControlPanelForm
+    $prim = Find-Ctl $panel 'PrimaryAction'
+    Check '面板：主按钮存在且文案正确' ($prim -and ($prim.Text -match '开始遮罩')) ("text=" + $(if ($prim) { $prim.Text } else { '<none>' }))
+    $pill = Find-Ctl $panel 'StatusPill'
+    Check '面板：状态药丸存在' ($pill -and ($pill.Text -match '未遮罩')) ("text=" + $(if ($pill) { $pill.Text } else { '<none>' }))
     $seg = Find-Ctl $panel 'black'
     $seg.Selected = $true
     Check '面板：切模式写入引擎' ([PrivacyEngine]::Mode -eq 'black') ([PrivacyEngine]::Mode)
@@ -586,7 +589,7 @@ RemoteHideOverlay=0
 "@
         [System.IO.File]::WriteAllText((Join-Path $e2e2 'settings.conf'), $cfgStart, (New-Object System.Text.UTF8Encoding($false)))
         [System.IO.File]::WriteAllBytes((Join-Path $e2e2 'password.txt'), [byte[]](0xEF, 0xBB, 0xBF))
-        $appProc = Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + (Join-Path $e2e2 'privacy-screen.ps1') + '"')) -PassThru -WindowStyle Hidden
+        $appProc = Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + (Join-Path $e2e2 'privacy-screen.ps1') + '"'), '-StartHidden') -PassThru -WindowStyle Hidden
         $logPath2 = Join-Path $e2e2 'privacy-screen.log'
         $deadline = (Get-Date).AddSeconds(20)
         while ((Get-Date) -lt $deadline) {
@@ -642,6 +645,18 @@ try {
     Check '退出兜底：退出处理空闲时安全返回' (-not $threw)
 } catch { Check '退出兜底检查' $false $_.Exception.Message }
 
+# ---------- 13. 控制台优先启动的配套 API ----------
+try {
+    Check '控制台：隐藏主界面方法存在' ($null -ne [PrivacyEngine].GetMethod('HideSettingsPanel'))
+    Check '控制台：托盘气泡提示方法存在' ($null -ne [PrivacyEngine].GetMethod('ShowTrayHint'))
+    Check '控制台：退出程序方法存在' ($null -ne [PrivacyEngine].GetMethod('ExitApplication'))
+    Check '控制台：手动检测远程方法存在' ($null -ne [PrivacyEngine].GetMethod('TestRemoteNow'))
+    Check '控制台：远程状态文本字段存在' ($null -ne [PrivacyEngine].GetField('RemoteStatusText'))
+    $ip = [PrivacyEngine].GetProperty('IsShuttingDown', [System.Reflection.BindingFlags]'Public,Static')
+    Check '控制台：退出标志属性存在' ($null -ne $ip)
+    $sm = [PrivacyEngine].GetMethod('Start', [System.Reflection.BindingFlags]'Public,Static')
+    Check 'Start 方法签名兼容（startHidden, openPanel）' ($sm -and $sm.GetParameters().Count -eq 2)
+} catch { Check '控制台优先启动 API' $false $_.Exception.Message }
 # ---------- 11. 真实配置未被测试改动 ----------
 try {
     $nowBytes = if (Test-Path $rootCfg) { [System.IO.File]::ReadAllBytes($rootCfg) } else { $null }
