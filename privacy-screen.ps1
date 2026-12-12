@@ -1277,9 +1277,8 @@ public class ControlPanelForm : Form
     public ControlPanelForm()
     {
         Text = "隐私屏 · 控制台";
-        AutoScaleDimensions = new SizeF(96F, 96F);
-        // 关掉 WinForms 自带的 DPI 缩放：本项目全是绝对像素布局，系统缩放 150% 时
-        // WinForms 只放大窗体、不放大自绘子控件，会整体重叠；改为构造完控件后由 ApplyDpiScaling 手动整体缩放。
+        // 关掉 WinForms 自带的 DPI 缩放：关键是不要设 AutoScaleDimensions（设了它，句柄创建时还会再缩一次子控件），
+        // 本项目全是绝对像素布局，构造完控件后由 ApplyDpiScaling 按系统 DPI 手动等比缩放。
         AutoScaleMode = AutoScaleMode.None;
         ClientSize = new Size(940, 636);
         FormBorderStyle = FormBorderStyle.FixedSingle;
@@ -1320,8 +1319,8 @@ public class ControlPanelForm : Form
         ApplyDpiScaling();
     }
 
-    // 按系统 DPI 整体缩放一次：窗体、卡片、按钮、标签都乘同一比例，
-    // 与 GDI 文本在大字号下自带的 1.5 倍渲染保持一致（此时不再有 WinForms 的半套缩放）。
+    // 按系统 DPI 手动等比缩放：窗体、卡片、按钮、标签都乘同一比例。
+    // 用逐控件改 Location/Size 而不是 Control.Scale()，避免与 WinForms 自身的缩放叠加。
     private void ApplyDpiScaling()
     {
         float dpi = 96f;
@@ -1329,7 +1328,19 @@ public class ControlPanelForm : Form
         catch { }
         float factor = dpi / 96f;
         if (factor <= 1.01f) return;
-        Scale(new SizeF(factor, factor));
+        ScaleTree(this, factor);
+        ClientSize = new Size((int)Math.Round(940 * factor), (int)Math.Round(636 * factor));
+    }
+
+    private static void ScaleTree(Control parent, float factor)
+    {
+        foreach (Control c in parent.Controls)
+        {
+            c.Location = new Point((int)Math.Round(c.Left * factor), (int)Math.Round(c.Top * factor));
+            c.Size = new Size(Math.Max(1, (int)Math.Round(c.Width * factor)),
+                              Math.Max(1, (int)Math.Round(c.Height * factor)));
+            ScaleTree(c, factor);
+        }
     }
 
     protected override void OnHandleCreated(EventArgs e)
