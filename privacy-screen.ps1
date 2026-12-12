@@ -693,26 +693,29 @@ public class InputBlocker : IDisposable
 
 public static class UiTheme
 {
-    public static readonly Color Bg = Color.FromArgb(16, 18, 22);
-    public static readonly Color Card = Color.FromArgb(23, 27, 33);
-    public static readonly Color CardBorder = Color.FromArgb(38, 44, 54);
-    public static readonly Color Text = Color.FromArgb(232, 238, 247);
-    public static readonly Color Muted = Color.FromArgb(138, 147, 163);
-    public static readonly Color Accent = Color.FromArgb(79, 107, 255);
-    public static readonly Color AccentHover = Color.FromArgb(106, 130, 255);
-    public static readonly Color AccentPressed = Color.FromArgb(58, 84, 224);
-    public static readonly Color AccentSoft = Color.FromArgb(38, 48, 84);
-    public static readonly Color Selection = Color.FromArgb(30, 56, 94);
-    public static readonly Color TrackOff = Color.FromArgb(58, 65, 77);
-    public static readonly Color RowHover = Color.FromArgb(32, 37, 45);
-    public static readonly Color Ghost = Color.FromArgb(30, 35, 42);
-    public static readonly Color Success = Color.FromArgb(58, 203, 138);
-    public static readonly Color Warning = Color.FromArgb(224, 164, 88);
-    public static readonly Color InputBg = Color.FromArgb(18, 22, 28);
-    public static readonly Color Divider = Color.FromArgb(33, 39, 48);
+    // 柔光玻璃配色：深炭底 + 半透明白色玻璃层；状态用红/绿，不再使用"AI 紫"。
+    public static readonly Color Bg = Color.FromArgb(13, 15, 18);
+    public static readonly Color Card = Color.FromArgb(21, 24, 30);
+    public static readonly Color CardBorder = Color.FromArgb(16, 255, 255, 255);
+    public static readonly Color Text = Color.FromArgb(234, 239, 246);
+    public static readonly Color Muted = Color.FromArgb(146, 154, 167);
+    public static readonly Color Faint = Color.FromArgb(101, 108, 121);
+    public static readonly Color Accent = Color.FromArgb(226, 232, 241);
+    public static readonly Color AccentHover = Color.FromArgb(244, 248, 255);
+    public static readonly Color AccentPressed = Color.FromArgb(200, 208, 220);
+    public static readonly Color AccentSoft = Color.FromArgb(18, 255, 255, 255);
+    public static readonly Color Selection = Color.FromArgb(20, 255, 255, 255);
+    public static readonly Color TrackOff = Color.FromArgb(52, 58, 69);
+    public static readonly Color RowHover = Color.FromArgb(10, 255, 255, 255);
+    public static readonly Color Ghost = Color.FromArgb(6, 255, 255, 255);
+    public static readonly Color Success = Color.FromArgb(66, 208, 146);   // 绿：遮罩中 / 开启
+    public static readonly Color Warning = Color.FromArgb(226, 170, 96);
+    public static readonly Color InputBg = Color.FromArgb(17, 20, 25);
+    public static readonly Color Divider = Color.FromArgb(14, 255, 255, 255);
+    public static readonly Color On = Color.FromArgb(66, 208, 146);
+    public static readonly Color Off = Color.FromArgb(231, 93, 93);        // 红：未遮罩 / 关闭 / 危险
 
     // 字体缓存：面板反复开关时复用同一批 Font 对象，避免每个实例都新建字体造成 GDI 对象累积。
-    // 不同字号/字重的数量是有限的，缓存本身也随进程生命周期存在，不会无限增长。
     private static readonly System.Collections.Generic.Dictionary<string, Font> FontCache =
         new System.Collections.Generic.Dictionary<string, Font>();
 
@@ -769,6 +772,22 @@ public static class UiDraw
         using (System.Drawing.Drawing2D.GraphicsPath p = RoundRect(r, radius))
         using (Pen pen = new Pen(color, width)) { g.DrawPath(pen, p); }
     }
+
+    // 垂直渐变填充（柔光玻璃的"上亮下暗"）
+    public static void FillGradientRound(Graphics g, Rectangle r, int radius, Color top, Color bottom)
+    {
+        Rectangle gr = new Rectangle(r.X, r.Y, Math.Max(2, r.Width), Math.Max(2, r.Height + 1));
+        using (System.Drawing.Drawing2D.GraphicsPath p = RoundRect(r, radius))
+        using (System.Drawing.Drawing2D.LinearGradientBrush b =
+            new System.Drawing.Drawing2D.LinearGradientBrush(gr, top, bottom, 90f)) { g.FillPath(b, p); }
+    }
+
+    // 半个像素级的柔光描边：外侧一圈淡光
+    public static void SoftEdge(Graphics g, Rectangle r, int radius, Color color, int alpha)
+    {
+        Rectangle rr = r; rr.Inflate(1, 1);
+        StrokeRound(g, rr, radius + 1, Color.FromArgb(alpha, color), 1f);
+    }
 }
 
 public class ModernCard : Panel
@@ -788,9 +807,11 @@ public class ModernCard : Panel
         e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
         UiDraw.FillRound(e.Graphics, r, Radius, UiTheme.Card);
+        UiDraw.FillGradientRound(e.Graphics, r, Radius, Color.FromArgb(14, 255, 255, 255), Color.FromArgb(4, 255, 255, 255));
         UiDraw.StrokeRound(e.Graphics, r, Radius, UiTheme.CardBorder, 1f);
-        // 卡片标题左侧的短竖条：统一每张卡片的视觉起点
-        UiDraw.FillRound(e.Graphics, new Rectangle(19, 12, 3, 12), 1, UiTheme.Accent);
+        using (Pen hp = new Pen(Color.FromArgb(24, 255, 255, 255), 1f))
+            e.Graphics.DrawLine(hp, r.X + 14, r.Y + 1, r.Right - 15, r.Y + 1);
+        UiDraw.FillRound(e.Graphics, new Rectangle(19, 12, 3, 12), 1, Color.FromArgb(150, 255, 255, 255));
     }
 }
 
@@ -825,44 +846,49 @@ public class ModernButton : Button
     {
         e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
-        Color fill;
-        Color border = Color.Empty;
+        Color fill, border, text;
         if (!Enabled)
         {
-            fill = Color.FromArgb(26, 30, 37);
-            border = Color.FromArgb(34, 39, 47);
+            fill = Color.FromArgb(6, 255, 255, 255);
+            border = Color.FromArgb(10, 255, 255, 255);
+            text = UiTheme.Faint;
+        }
+        else if (Primary && Danger)
+        {
+            fill = Color.FromArgb(_pressed ? 86 : (_hover ? 66 : 44), UiTheme.Off);
+            border = Color.FromArgb(_hover ? 190 : 130, UiTheme.Off);
+            text = Color.FromArgb(255, 214, 214);
         }
         else if (Primary)
         {
-            fill = _pressed ? UiTheme.AccentPressed : (_hover ? UiTheme.AccentHover : UiTheme.Accent);
+            fill = Color.FromArgb(_pressed ? 84 : (_hover ? 62 : 44), UiTheme.On);
+            border = Color.FromArgb(_hover ? 200 : 140, UiTheme.On);
+            text = Color.FromArgb(186, 255, 226);
         }
         else if (Danger)
         {
-            fill = _pressed ? Color.FromArgb(62, 32, 37) : (_hover ? Color.FromArgb(54, 30, 34) : Color.FromArgb(28, 32, 39));
-            border = _hover ? Color.FromArgb(198, 92, 92) : UiTheme.CardBorder;
+            fill = Color.FromArgb(_hover ? 26 : 16, UiTheme.Off);
+            border = Color.FromArgb(_hover ? 120 : 78, UiTheme.Off);
+            text = Color.FromArgb(240, 170, 170);
         }
         else
         {
-            fill = _pressed ? Color.FromArgb(22, 26, 32) : (_hover ? Color.FromArgb(30, 35, 43) : Color.FromArgb(28, 32, 39));
-            border = _hover ? Color.FromArgb(74, 83, 99) : UiTheme.CardBorder;
+            fill = Color.FromArgb(_pressed ? 22 : (_hover ? 14 : 8), 255, 255, 255);
+            border = Color.FromArgb(_hover ? 30 : 18, 255, 255, 255);
+            text = UiTheme.Text;
         }
         UiDraw.FillRound(e.Graphics, r, 8, fill);
-        if (border != Color.Empty) UiDraw.StrokeRound(e.Graphics, r, 8, border, 1f);
-        if (Primary && Enabled)
-        {
-            // 顶部一条极淡的高光，让主操作看起来"可按"
-            using (Pen hp = new Pen(Color.FromArgb(34, 255, 255, 255), 1f))
-                e.Graphics.DrawLine(hp, r.X + 10, r.Y + 1, r.Right - 11, r.Y + 1);
-        }
+        UiDraw.StrokeRound(e.Graphics, r, 8, border, 1f);
+        using (Pen hp = new Pen(Color.FromArgb(26, 255, 255, 255), 1f))
+            e.Graphics.DrawLine(hp, r.X + 10, r.Y + 1, r.Right - 11, r.Y + 1);
 
-        Color textColor = Enabled ? (Primary ? Color.White : UiTheme.Text) : Color.FromArgb(96, 104, 118);
         TextRenderer.DrawText(e.Graphics, Text, Font, r,
-            textColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         if (Focused && ShowFocusCues)
         {
             Rectangle fr = r;
             fr.Inflate(-5, -5);
-            ControlPaint.DrawFocusRectangle(e.Graphics, fr, textColor, fill);
+            ControlPaint.DrawFocusRectangle(e.Graphics, fr, text, fill);
         }
     }
 }
@@ -920,16 +946,30 @@ public class ModernToggle : Control
         e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         int top = (Height - 22) / 2;
         Rectangle track = new Rectangle(0, top, 42, 22);
-        Color trackColor;
-        if (!Enabled) trackColor = Color.FromArgb(34, 39, 46);
-        else if (_checked) trackColor = _hover ? UiTheme.AccentHover : UiTheme.Accent;
-        else trackColor = _hover ? Color.FromArgb(74, 82, 96) : UiTheme.TrackOff;
-        UiDraw.FillRound(e.Graphics, track, 11, trackColor);
+
+        // 轨道：开启时绿色实心（状态色），关闭时半透明白色玻璃
+        if (!Enabled)
+        {
+            UiDraw.FillRound(e.Graphics, track, 11, Color.FromArgb(24, 255, 255, 255));
+        }
+        else if (_checked)
+        {
+            UiDraw.FillRound(e.Graphics, track, 11, UiTheme.On);
+            UiDraw.SoftEdge(e.Graphics, track, 11, UiTheme.On, _hover ? 90 : 55);
+        }
+        else
+        {
+            UiDraw.FillRound(e.Graphics, track, 11, Color.FromArgb(_hover ? 20 : 14, 255, 255, 255));
+            UiDraw.StrokeRound(e.Graphics, track, 11, Color.FromArgb(_hover ? 26 : 18, 255, 255, 255), 1f);
+        }
 
         int knob = 16;
         int kx = _checked ? track.Right - knob - 3 : track.X + 3;
         Rectangle knobRect = new Rectangle(kx, track.Y + 3, knob, knob);
-        using (SolidBrush b = new SolidBrush(Enabled ? Color.White : Color.FromArgb(123, 132, 148)))
+        Color knobColor = !Enabled ? Color.FromArgb(118, 124, 136) : Color.White;
+        using (SolidBrush sh = new SolidBrush(Color.FromArgb(45, 0, 0, 0)))
+            e.Graphics.FillEllipse(sh, new Rectangle(knobRect.X, knobRect.Y + 1, knobRect.Width, knobRect.Height));
+        using (SolidBrush b = new SolidBrush(knobColor))
             e.Graphics.FillEllipse(b, knobRect);
 
         if (Focused && ShowFocusCues)
@@ -999,11 +1039,21 @@ public class ModernSegment : Control
     {
         e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
-        Color fill = _selected ? UiTheme.Accent : (_hover ? UiTheme.RowHover : UiTheme.InputBg);
-        Color border = _selected ? UiTheme.Accent : (_hover ? Color.FromArgb(78, 88, 104) : UiTheme.CardBorder);
+        Color fill, border, text;
+        if (_selected)
+        {
+            fill = Color.FromArgb(18, 255, 255, 255);
+            border = Color.FromArgb(30, 255, 255, 255);
+            text = UiTheme.Text;
+        }
+        else
+        {
+            fill = Color.FromArgb(_hover ? 10 : 6, 255, 255, 255);
+            border = Color.FromArgb(_hover ? 16 : 10, 255, 255, 255);
+            text = UiTheme.Muted;
+        }
         UiDraw.FillRound(e.Graphics, r, 8, fill);
         UiDraw.StrokeRound(e.Graphics, r, 8, border, 1f);
-        Color text = _selected ? Color.White : UiTheme.Text;
         TextRenderer.DrawText(e.Graphics, Text, _selected ? SelectedFont : Font, r, text,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }
@@ -1058,13 +1108,70 @@ public class ModernInput : Panel
         e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
         UiDraw.FillRound(e.Graphics, r, 8, UiTheme.InputBg);
-        UiDraw.StrokeRound(e.Graphics, r, 8, _focused ? UiTheme.Accent : UiTheme.CardBorder, 1f);
+        UiDraw.StrokeRound(e.Graphics, r, 8,
+            _focused ? Color.FromArgb(44, 255, 255, 255) : Color.FromArgb(12, 255, 255, 255), 1f);
+    }
+}
+
+// 品牌标志：玻璃底座 + 屏幕外框 + 绿色遮罩条。
+// 用于窗口图标、托盘图标和标题角标，三处共用同一套比例，保证缩放后仍能辨认。
+public static class UiIcon
+{
+    public static Bitmap MakeMark(int size)
+    {
+        Bitmap bmp = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (Graphics g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.Clear(Color.Transparent);
+            float s = size;
+            Rectangle tile = new Rectangle(0, 0, size - 1, size - 1);
+            int radius = (int)Math.Max(3f, s * 0.27f);
+
+            // 玻璃底座：深灰实底 + 上亮下暗的白色薄层
+            UiDraw.FillRound(g, tile, radius, Color.FromArgb(34, 38, 46));
+            UiDraw.FillGradientRound(g, tile, radius,
+                Color.FromArgb(32, 255, 255, 255), Color.FromArgb(6, 255, 255, 255));
+            UiDraw.StrokeRound(g, tile, radius, Color.FromArgb(52, 255, 255, 255), 1f);
+
+            // 屏幕外框（白描边圆角矩形）
+            Rectangle scr = new Rectangle((int)(s * 0.29f), (int)(s * 0.26f), (int)(s * 0.42f), (int)(s * 0.33f));
+            int sr = (int)Math.Max(2f, s * 0.08f);
+            UiDraw.StrokeRound(g, scr, sr, Color.FromArgb(236, 255, 255, 255), Math.Max(1.4f, s * 0.045f));
+
+            // 遮罩条（状态绿）：横跨屏幕中部
+            int bh = (int)Math.Max(2f, s * 0.13f);
+            Rectangle bar = new Rectangle(scr.X - (int)(s * 0.05f), scr.Y + scr.Height / 2 - bh / 2,
+                scr.Width + (int)(s * 0.1f), bh);
+            UiDraw.FillRound(g, bar, bh / 2, UiTheme.On);
+        }
+        return bmp;
+    }
+
+    public static Icon CreateAppIcon()
+    {
+        using (Bitmap bmp = MakeMark(64))
+        {
+            IntPtr h = bmp.GetHicon();
+            try { using (Icon tmp = Icon.FromHandle(h)) { return (Icon)tmp.Clone(); } }
+            finally { Native.DestroyIcon(h); }
+        }
+    }
+
+    public static Icon CreateTrayIcon()
+    {
+        using (Bitmap bmp = MakeMark(32))
+        {
+            IntPtr h = bmp.GetHicon();
+            try { using (Icon tmp = Icon.FromHandle(h)) { return (Icon)tmp.Clone(); } }
+            finally { Native.DestroyIcon(h); }
+        }
     }
 }
 
 public class ModernBadge : Control
 {
-    public string Glyph = "隐";
+    public string Glyph = "";
 
     public ModernBadge()
     {
@@ -1077,16 +1184,31 @@ public class ModernBadge : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
-        UiDraw.FillRound(e.Graphics, r, 13, UiTheme.Accent);
-        TextRenderer.DrawText(e.Graphics, Glyph, UiTheme.FontBold(17f), r, Color.White,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        float s = Math.Min(Width, Height);
+        Rectangle tile = new Rectangle(1, 1, (int)(s - 2), (int)(s - 2));
+        int radius = (int)Math.Max(3f, s * 0.27f);
+        UiDraw.SoftEdge(e.Graphics, tile, radius, UiTheme.On, 22);
+        UiDraw.FillRound(e.Graphics, tile, radius, Color.FromArgb(34, 38, 46));
+        UiDraw.FillGradientRound(e.Graphics, tile, radius,
+            Color.FromArgb(30, 255, 255, 255), Color.FromArgb(6, 255, 255, 255));
+        UiDraw.StrokeRound(e.Graphics, tile, radius, Color.FromArgb(52, 255, 255, 255), 1f);
+
+        float k = s;
+        Rectangle scr = new Rectangle((int)(k * 0.29f), (int)(k * 0.26f), (int)(k * 0.42f), (int)(k * 0.33f));
+        int sr = (int)Math.Max(2f, k * 0.08f);
+        UiDraw.StrokeRound(e.Graphics, scr, sr, Color.FromArgb(236, 255, 255, 255), Math.Max(1.4f, k * 0.045f));
+        int bh = (int)Math.Max(2f, k * 0.13f);
+        Rectangle bar = new Rectangle(scr.X - (int)(k * 0.05f), scr.Y + scr.Height / 2 - bh / 2,
+            scr.Width + (int)(k * 0.1f), bh);
+        UiDraw.FillRound(e.Graphics, bar, bh / 2, UiTheme.On);
     }
 }
 
 public class ModernPill : Control
 {
-    public Color Fill = UiTheme.TrackOff;
+    public Color Fill = Color.FromArgb(26, 231, 93, 93);
+    public Color TextColor = UiTheme.Muted;
+    public Color BorderColor = Color.FromArgb(70, 255, 255, 255);
 
     public ModernPill()
     {
@@ -1094,6 +1216,7 @@ public class ModernPill : Control
                  ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         BackColor = UiTheme.Bg;
         Size = new Size(124, 30);
+        Font = UiTheme.FontBold(9f);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -1101,108 +1224,14 @@ public class ModernPill : Control
         e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
         UiDraw.FillRound(e.Graphics, r, Height / 2, Fill);
-        bool muted = (Fill.ToArgb() != UiTheme.Success.ToArgb());
-        Color textColor = muted ? Color.FromArgb(196, 203, 214) : Color.White;
-        TextRenderer.DrawText(e.Graphics, Text, UiTheme.FontBold(9f), r, textColor,
+        UiDraw.StrokeRound(e.Graphics, r, Height / 2, BorderColor, 1f);
+        using (Pen hp = new Pen(Color.FromArgb(22, 255, 255, 255), 1f))
+            e.Graphics.DrawLine(hp, r.X + 16, r.Y + 1, r.Right - 17, r.Y + 1);
+        TextRenderer.DrawText(e.Graphics, Text, Font, r, TextColor,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }
 }
 
-// 品牌标记：圆角方块 + 白色锁形。窗口图标、任务栏、托盘共用同一套画法，
-// 全部在运行时用 GDI+ 绘制，不依赖外部 .ico 文件。
-public static class UiIcon
-{
-    public static Bitmap MakeMark(int size)
-    {
-        Bitmap bmp = new Bitmap(size, size);
-        using (Graphics g = Graphics.FromImage(bmp))
-        {
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-            g.Clear(Color.Transparent);
-
-            float inset = size * 0.03f;
-            RectangleF rr = new RectangleF(inset, inset, size - inset * 2, size - inset * 2);
-            float radius = size * 0.26f;
-            using (System.Drawing.Drawing2D.GraphicsPath bg = RoundRectF(rr, radius))
-            using (System.Drawing.Drawing2D.LinearGradientBrush lg = new System.Drawing.Drawing2D.LinearGradientBrush(
-                new PointF(rr.Left, rr.Top), new PointF(rr.Right, rr.Bottom),
-                Color.FromArgb(104, 126, 255), Color.FromArgb(128, 96, 255)))
-            {
-                g.FillPath(lg, bg);
-            }
-
-            // 锁体
-            float bw = size * 0.44f;
-            float bh = size * 0.30f;
-            float bx = (size - bw) / 2f;
-            float by = size * 0.46f;
-            using (System.Drawing.Drawing2D.GraphicsPath body = RoundRectF(
-                new RectangleF(bx, by, bw, bh), Math.Max(2f, bh * 0.28f)))
-            using (SolidBrush wb = new SolidBrush(Color.White))
-            {
-                g.FillPath(wb, body);
-            }
-
-            // 锁梁：半圆弧 +（较大的尺寸上）两段短竖线
-            float sr = bw * 0.30f;
-            float scx = size / 2f;
-            using (Pen pen = new Pen(Color.White, Math.Max(2f, size * 0.075f)))
-            {
-                pen.StartCap = System.Drawing.Drawing2D.LineCap.Round;
-                pen.EndCap = System.Drawing.Drawing2D.LineCap.Round;
-                g.DrawArc(pen, scx - sr, by - sr, sr * 2, sr * 2, 180, 180);
-                if (size >= 24)
-                {
-                    g.DrawLine(pen, scx - sr, by, scx - sr, by + bh * 0.10f);
-                    g.DrawLine(pen, scx + sr, by, scx + sr, by + bh * 0.10f);
-                }
-            }
-
-            // 锁孔
-            float kw = Math.Max(1.5f, size * 0.055f);
-            float kh = Math.Max(2f, size * 0.11f);
-            using (SolidBrush kb = new SolidBrush(Color.FromArgb(235, 42, 48, 62)))
-                g.FillRectangle(kb, scx - kw / 2f, by + bh * 0.30f, kw, kh);
-        }
-        return bmp;
-    }
-
-    private static System.Drawing.Drawing2D.GraphicsPath RoundRectF(RectangleF r, float radius)
-    {
-        System.Drawing.Drawing2D.GraphicsPath p = new System.Drawing.Drawing2D.GraphicsPath();
-        float d = radius * 2;
-        p.AddArc(r.X, r.Y, d, d, 180, 90);
-        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-        p.CloseFigure();
-        return p;
-    }
-
-    public static Icon CreateAppIcon()
-    {
-        using (Bitmap bmp = MakeMark(64))
-        {
-            IntPtr h = bmp.GetHicon();
-            try { using (Icon ic = Icon.FromHandle(h)) { return (Icon)ic.Clone(); } }
-            finally { Native.DestroyIcon(h); }
-        }
-    }
-
-    public static Icon CreateTrayIcon()
-    {
-        using (Bitmap bmp = MakeMark(32))
-        {
-            IntPtr h = bmp.GetHicon();
-            try { using (Icon ic = Icon.FromHandle(h)) { return (Icon)ic.Clone(); } }
-            finally { Native.DestroyIcon(h); }
-        }
-    }
-}
-
-// 主界面（控制台）：程序启动后显示的主窗口。
-// 托盘只保留「打开控制台 / 开始遮罩… / 退出」，其余功能全部收在这个窗口里。
 public class ControlPanelForm : Form
 {
     private ModernPill _statusPill;
@@ -1233,6 +1262,7 @@ public class ControlPanelForm : Form
 
     private System.Windows.Forms.Timer _statusTimer;
     private System.Windows.Forms.Timer _textSaveTimer;
+    private System.Windows.Forms.Timer _flashTimer;
     private ToolTip _tips;
     private bool _loading;
     private bool _textDirty;
@@ -1321,6 +1351,30 @@ public class ControlPanelForm : Form
             return true;
         }
         return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    // 环境柔光：左上绿色、右下红色两团很淡的径向光，透过卡片间隙可见。
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        DrawAmbientGlow(e.Graphics, new Rectangle(-140, -180, 640, 440), ClientRectangle, UiTheme.On, 16);
+        DrawAmbientGlow(e.Graphics, new Rectangle(540, 380, 560, 420), ClientRectangle, UiTheme.Off, 12);
+    }
+
+    private static void DrawAmbientGlow(Graphics g, Rectangle glow, Rectangle full, Color color, int alpha)
+    {
+        using (System.Drawing.Drawing2D.GraphicsPath p = new System.Drawing.Drawing2D.GraphicsPath())
+        {
+            p.AddEllipse(glow);
+            using (System.Drawing.Drawing2D.PathGradientBrush b = new System.Drawing.Drawing2D.PathGradientBrush(p))
+            {
+                b.CenterColor = Color.FromArgb(alpha, color);
+                b.SurroundColors = new Color[] { Color.FromArgb(0, color) };
+                b.CenterPoint = new PointF(glow.X + glow.Width / 2f, glow.Y + glow.Height / 2f);
+                g.FillRectangle(b, full);
+            }
+        }
     }
 
     private Label MakeLabel(Control parent, string text, int x, int y, int w, int h, Font font, Color color)
@@ -1600,11 +1654,15 @@ public class ControlPanelForm : Form
         if (IsDisposed) return;
         bool shown = PrivacyEngine.IsShown;
 
-        _statusPill.Text = shown ? "● 遮罩中" : "○ 未遮罩";
-        _statusPill.Fill = shown ? UiTheme.Success : UiTheme.TrackOff;
+        _statusPill.Text = shown ? "● 遮罩中 · 输入密码解锁" : "● 未遮罩";
+        _statusPill.Fill = shown ? Color.FromArgb(46, UiTheme.On) : Color.FromArgb(26, UiTheme.Off);
+        _statusPill.TextColor = shown ? Color.FromArgb(188, 255, 226) : Color.FromArgb(226, 232, 240);
+        _statusPill.BorderColor = shown ? Color.FromArgb(120, UiTheme.On) : Color.FromArgb(84, UiTheme.Off);
         _statusPill.Invalidate();
 
         _primaryButton.Text = shown ? "停止遮罩…" : "开始遮罩…";
+        _primaryButton.Danger = shown;
+        _primaryButton.Invalidate();
         _footerHint.Text = "模式：" + PrivacyEngine.ModeLabel(PrivacyEngine.Mode)
             + "   ·   解锁：" + (string.IsNullOrEmpty(PrivacyEngine.Password) ? "按热键收起" : "输入密码")
             + "   ·   远程：" + (PrivacyEngine.RemoteActive ? "正在被控" : "未连接")
@@ -1624,6 +1682,39 @@ public class ControlPanelForm : Form
         _tips.SetToolTip(_screenOff, hasPwd
             ? "遮罩显示时同时关闭显示器电源；点按键盘或动鼠标即可点亮并解锁。"
             : "需要先设置密码：灭屏后只能靠密码点亮并解锁。");
+    }
+
+    // 轻量状态反馈：让药丸短暂泛光，900ms 后回到真实状态。
+    private void FlashPill(Color fill, Color border, Color text, string message)
+    {
+        if (IsDisposed || _statusPill == null) return;
+        if (_flashTimer == null)
+        {
+            _flashTimer = new System.Windows.Forms.Timer();
+            _flashTimer.Interval = 900;
+            _flashTimer.Tick += delegate { _flashTimer.Stop(); RefreshStatusText(); };
+        }
+        _flashTimer.Stop();
+        _statusPill.Text = message;
+        _statusPill.Fill = fill;
+        _statusPill.BorderColor = border;
+        _statusPill.TextColor = text;
+        _statusPill.Invalidate();
+        _flashTimer.Start();
+    }
+
+    /// <summary>开始遮罩前的过渡提示（绿色泛光）。</summary>
+    public void FlashStarting()
+    {
+        FlashPill(Color.FromArgb(88, UiTheme.On), Color.FromArgb(210, UiTheme.On),
+            Color.FromArgb(205, 255, 232), "✓ 遮罩开启中…");
+    }
+
+    /// <summary>停止遮罩后的确认提示（红色泛光）。</summary>
+    public void FlashStopped()
+    {
+        FlashPill(Color.FromArgb(64, UiTheme.Off), Color.FromArgb(196, UiTheme.Off),
+            Color.FromArgb(255, 216, 216), "✓ 已解除遮罩");
     }
 
     private void SegmentChanged(object sender, EventArgs e)
@@ -2603,6 +2694,12 @@ public static class PrivacyEngine
         if (DimBrightness) DimToZero(true);
         if (BlockTouchpad) DeviceWorkAsync(false);
         Log("遮罩已显示（模式=" + Mode + "，防烧屏=" + (AntiBurn ? "开" : "关") + "）。");
+        if (!_startedFromPanel && _tray != null)
+        {
+            // 从托盘/热键开始的遮罩没有面板上的泛光提示，用一条托盘气泡补上"已开启"的反馈。
+            try { _tray.ShowBalloonTip(2500, "遮罩已开启", "直接输入密码即可解锁。", ToolTipIcon.None); } catch { }
+        }
+        _startedFromPanel = false;
         UpdateTrayState();
     }
 
@@ -2659,13 +2756,29 @@ public static class PrivacyEngine
     }
 
     /// <summary>（托盘/热键/双击/控制面板）用户主动开始遮罩：确认密码 → 显示解锁方式 → 盖遮罩。</summary>
+    private static bool _startedFromPanel;
+
     public static void StartWithConfirm()
     {
         if (ConfirmStartCore(ConfirmPasswordForStart, ShowUnlockHint))
         {
-            // 主界面不是 TopMost：开始遮罩时只隐藏（不销毁），避免被全屏遮罩盖住
-            HideSettingsPanel();
-            Show();
+            bool fromPanel = _panel != null && !_panel.IsDisposed && _panel.Visible;
+            _startedFromPanel = fromPanel;
+            if (fromPanel) _panel.FlashStarting();
+            // 主界面不是 TopMost：开始遮罩时只隐藏（不销毁），避免被全屏遮罩盖住。
+            // 面板可见时留 620ms 让"遮罩开启中"的泛光提示能被看到，再盖遮罩。
+            if (fromPanel)
+            {
+                System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
+                t.Interval = 620;
+                t.Tick += delegate { t.Stop(); t.Dispose(); HideSettingsPanel(); Show(); };
+                t.Start();
+            }
+            else
+            {
+                HideSettingsPanel();
+                Show();
+            }
         }
     }
 
@@ -2717,8 +2830,10 @@ public static class PrivacyEngine
         {
             Log("停止遮罩：等待输入密码…");
             if (!AskPassword("停止遮罩 - 输入密码", "请输入解锁密码以停止遮罩：")) { Log("已取消停止遮罩（密码未通过）。"); return; }
+            bool panelVisible = _panel != null && !_panel.IsDisposed && _panel.Visible;
             _hiddenByRemote = false;
             Hide();
+            if (panelVisible && _panel != null && !_panel.IsDisposed) _panel.FlashStopped();
         }
         finally { _confirmDialogBusy = false; }
     }
