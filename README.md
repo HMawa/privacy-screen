@@ -1,5 +1,7 @@
 # 隐私屏 Privacy Screen
 
+[![CI](https://github.com/HMawa/privacy-screen/actions/workflows/ci.yml/badge.svg)](https://github.com/HMawa/privacy-screen/actions/workflows/ci.yml)
+
 > 离开座位时，用「截图豁免」的全屏遮罩挡住屏幕，AI 的截图调试不受影响，路过的人看不到桌面内容。
 >
 > A fullscreen privacy overlay with screenshot exclusion — physical screen shows a fake maintenance screen, AI screenshots see the real desktop underneath.
