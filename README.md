@@ -620,56 +620,10 @@ The overlay window sets `WDA_EXCLUDEFROMCAPTURE` via `SetWindowDisplayAffinity` 
 
 ## 许可与免责 License & Disclaimer
 
-### 非商用声明 Non-Commercial Use Only
+本项目采用 **MIT License** 开源，可自由使用（包括商业用途）、修改与再分发。
 
-本软件**仅供个人学习、研究和非商业用途**。禁止将本软件或其衍生作品用于任何商业目的，包括但不限于：
-- 出售、出租、授权本软件
-- 将本软件集成到商业产品或服务中
-- 利用本软件提供付费服务
+**署名要求**：再分发（含修改版）时必须保留 [LICENSE](./LICENSE) 中的版权声明与许可声明——`Copyright (c) 2026 HMawa (Xuan Feng)`；不得删除或替换作者署名。
 
-This software is **for personal learning, research, and non-commercial use only**. Commercial use of this software or any derivative works is strictly prohibited, including but not limited to:
-- Selling, renting, or licensing the software
-- Integrating the software into commercial products or services
-- Using the software to provide paid services
+Licensed under the MIT License. Commercial use, modification and redistribution are permitted; all copies or substantial portions must retain the copyright notice (`Copyright (c) 2026 HMawa (Xuan Feng)`) and the license text.
 
-### 免责条款 Disclaimer
-
-本软件按"现状"提供，**不提供任何明示或暗示的保证**，包括但不限于适销性、特定用途适用性和非侵权性的保证。
-
-使用本软件产生的**一切风险和后果由使用者自行承担**。作者不对任何直接、间接、偶然、特殊、惩罚性或后果性的损害承担责任，包括但不限于：
-- 数据丢失或损坏
-- 系统故障或死机
-- 因误操作导致的工作中断
-- 触控板/亮度等硬件状态异常
-- 任何形式的经济损失
-
-在任何情况下，作者均不对因使用或无法使用本软件而产生的任何索赔、损害或其他责任承担责任。
-
-This software is provided **"AS IS"** without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose, and noninfringement.
-
-**Use at your own risk.** The author shall not be liable for any direct, indirect, incidental, special, punitive, or consequential damages arising from the use of this software, including but not limited to:
-- Data loss or corruption
-- System crashes or freezes
-- Work interruption due to misuse
-- Hardware state abnormalities (touchpad, brightness, etc.)
-- Any form of economic loss
-
-In no event shall the author be liable for any claim, damages, or other liability arising from the use or inability to use the software.
-
----
-
-## License
-
-MIT
-
-### 附加条款 Additional Terms
-
-在 MIT License 的基础上，附加以下条款：
-1. **非商用**：不得用于商业用途（见上文"非商用声明"）
-2. **后果自负**：使用本软件的一切风险由使用者承担（见上文"免责条款"）
-3. **保留声明**：再分发时必须保留本许可与免责声明的完整内容
-
-Additional terms on top of MIT License:
-1. **Non-commercial**: No commercial use (see "Non-Commercial Use Only" above)
-2. **Use at your own risk**: All risks are borne by the user (see "Disclaimer" above)
-3. **Attribution**: Redistributions must retain this full license and disclaimer text
+完整条款见 [LICENSE](./LICENSE)。本软件按"现状"提供，不作任何明示或暗示的担保；使用风险由使用者自行承担。
